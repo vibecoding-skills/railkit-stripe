@@ -1,84 +1,64 @@
 export type RegionCode = "US" | "EU" | "IN";
 
-export interface EntitlementBlueprint {
-  key: string;
+export interface StripeAccountStatus {
+  configured: boolean;
+  connected: boolean;
+  accountId: string | null;
+  displayName: string | null;
+  country: string | null;
+  defaultCurrency: string | null;
+  livemode: boolean;
+  exportGuardrailsActive: boolean;
+  error?: string;
+}
+
+export interface CreditPack {
+  id: string;
   name: string;
-  description: string;
+  credits: number;
+  priceUsd: number;
+  priceEur: number;
+  priceGbp: number;
+  priceInr: number;
+  stripePriceId?: string;
 }
 
-export interface PricingBlueprint {
-  productName: string;
-  tagline: string;
-  description: string;
-  modelStack: string;
-  avgCostPerCallUsd: number;
-  unitLabel: string;
-  baseMonthlyUsd: number;
-  baseMonthlyEur: number;
-  baseMonthlyGbp: number;
-  baseMonthlyInr: number;
-  includedCredits: number;
-  starterPackUsd: number;
-  starterPackEur: number;
-  starterPackInr: number;
-  topupPackUsd: number;
-  topupCredits: number;
-  meteredRateCentsPerCredit: string;
-  geoPppDiscountPercent: number;
-  targetGrossMarginPercent: number;
-  entitlements: EntitlementBlueprint[];
-  alertThresholdCredits: number;
-  rationale: string;
-  generatedBy: "gemini" | "openai" | "deterministic";
-}
-
-export interface ProvisionedStripeObjects {
+export interface ProjectStripeResources {
   meterId: string;
   meterEventName: string;
   productId: string;
-  topupProductId: string;
-  basePriceId: string;
   meteredPriceId: string;
-  starterPriceId: string;
-  topupPriceId: string;
-  entitlementFeatureIds: Array<{
-    key: string;
-    name: string;
-    featureId: string;
-  }>;
   couponId: string;
   promoCodeId: string;
   promoCode: string;
   alertId: string | null;
   alertStatus: "active" | "skipped";
   alertNote?: string;
+  dashboardLinks: {
+    meter: string;
+    product: string;
+    coupon: string;
+    billing: string;
+  };
 }
 
-export interface ProvisionedWorkspace {
+export interface Project {
   id: string;
+  slug: string;
+  name: string;
+  websiteUrl: string;
+  domain: string;
+  description: string;
+  faviconUrl: string;
+  apiKey: string;
   createdAt: string;
-  blueprint: PricingBlueprint;
-  stripe: ProvisionedStripeObjects;
-  dashboardLinks: Record<string, string>;
-}
-
-export interface LicenseDevice {
-  deviceId: string;
-  label: string;
-  activatedAt: string;
-}
-
-export interface LicenseKey {
-  id: string;
-  key: string;
-  customerId: string;
-  stripeCustomerId: string;
-  status: "active" | "revoked";
-  maxDevices: number;
-  devices: LicenseDevice[];
-  createdAt: string;
-  revokedAt?: string;
-  revokedReason?: string;
+  creditUnitName: string;
+  creditPriceUsd: number;
+  targetMarginPercent: number;
+  selectedModelIds: string[];
+  geoPppDiscountPercent: number;
+  packs: CreditPack[];
+  stripe: ProjectStripeResources;
 }
 
 export interface FinalizedInvoiceSummary {
@@ -95,83 +75,51 @@ export interface FinalizedInvoiceSummary {
   finalizedAt: string;
 }
 
-export interface CustomerRecord {
+export interface ProjectCustomer {
   id: string;
-  stripeCustomerId: string;
-  testClockId: string | null;
-  subscriptionId: string | null;
-  name: string;
+  projectId: string;
+  externalUserId: string;
   email: string;
+  name: string;
   region: RegionCode;
   currency: "usd" | "eur" | "inr";
-  country: string;
-  addressSummary: string;
-  creditsBalance: number;
-  creditsGrantedTotal: number;
-  creditsUsedTotal: number;
-  creditGrantIds: string[];
-  fulfilledSessionIds: string[];
-  licenseKeyId: string | null;
-  exportCompliant: boolean;
-  exportChecklist: string[];
-  createdAt: string;
-  lastClockAdvancedAt?: string;
-  finalizedInvoice?: FinalizedInvoiceSummary;
-}
-
-export interface UsageEventRecord {
-  id: string;
-  timestamp: string;
-  customerId: string;
   stripeCustomerId: string;
-  action:
-    | "standard"
-    | "burst"
-    | "heavy_reasoning"
-    | "checkout"
-    | "topup"
-    | "license"
-    | "webhook"
-    | "clock";
-  creditsConsumed: number;
-  revenueUsd: number;
-  shadowCogsUsd: number;
-  marginPercent: number;
-  gatekeeperLatencyMs: number;
-  status: "allowed" | "blocked_402" | "revoked" | "info";
+  testClockId?: string;
+  subscriptionId?: string;
+  creditsGranted: number;
+  creditsUsed: number;
+  totalPaidUsd: number;
+  totalTokenCostUsd: number;
+  totalBilledUsd: number;
+  licenseKey: string;
+  status: "active" | "revoked";
+  finalizedInvoice?: FinalizedInvoiceSummary;
+  lastClockAdvancedAt?: string;
+  createdAt: string;
+}
+
+export interface UsageLog {
+  id: string;
+  projectId: string;
+  customerId: string;
+  externalUserId: string;
+  modelId: string;
+  inputTokens: number;
+  outputTokens: number;
+  providerCostUsd: number;
+  creditsDeducted: number;
+  billedUsd: number;
+  marginUsd: number;
   stripeMeterEventId?: string;
-  stripeEventIdentifier?: string;
-  summary: string;
+  latencyMs: number;
+  status: "metered" | "blocked_402";
+  createdAt: string;
 }
 
-export interface NexusEntry {
-  jurisdiction: string;
-  label: string;
-  currency: "USD" | "EUR" | "INR";
-  thresholdAmount: number;
-  currentSalesAmount: number;
-  transactionCount: number;
-  status: "safe" | "approaching" | "threshold_reached" | "domestic";
-  note: string;
-}
-
-export interface RailKitState {
-  workspace: ProvisionedWorkspace | null;
-  customers: CustomerRecord[];
-  licenses: LicenseKey[];
-  events: UsageEventRecord[];
-  nexus: NexusEntry[];
+export interface RailKitStore {
+  projects: Project[];
+  customers: ProjectCustomer[];
+  usageLogs: UsageLog[];
+  processedSessions: string[];
   updatedAt: string;
-}
-
-export interface StripeAccountStatus {
-  configured: boolean;
-  connected: boolean;
-  accountId: string | null;
-  displayName: string | null;
-  country: string | null;
-  defaultCurrency: string | null;
-  livemode: boolean;
-  exportGuardrailsActive: boolean;
-  error?: string;
 }

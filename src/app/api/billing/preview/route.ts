@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getStripe, isStripeConfigured } from "@/lib/stripe";
-import { getCustomerById, readState } from "@/lib/store";
+import { getCustomerById, readStore } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
 
@@ -13,11 +13,11 @@ export async function GET(req: Request) {
   }
 
   const { searchParams } = new URL(req.url);
-  const state = readState();
   const requestedId = searchParams.get("customerId");
+  const store = readStore();
   const customer = requestedId
     ? getCustomerById(requestedId)
-    : state.customers[0] || null;
+    : store.customers[0] || null;
 
   if (!customer) {
     return NextResponse.json({
@@ -89,7 +89,8 @@ export async function GET(req: Request) {
           (firstBalance.available_balance?.monetary?.value || 0) / 100,
         ledgerAmount: (firstBalance.ledger_balance?.monetary?.value || 0) / 100,
         currency: (
-          firstBalance.available_balance?.monetary?.currency || customer.currency
+          firstBalance.available_balance?.monetary?.currency ||
+          customer.currency
         ).toUpperCase(),
       };
     }

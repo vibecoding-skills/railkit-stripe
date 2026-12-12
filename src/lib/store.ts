@@ -2,13 +2,10 @@ import crypto from "crypto";
 import fs from "fs";
 import path from "path";
 import type {
-  CustomerRecord,
-  LicenseKey,
-  NexusEntry,
-  ProvisionedWorkspace,
-  RailKitState,
-  RegionCode,
-  UsageEventRecord,
+  Project,
+  ProjectCustomer,
+  RailKitStore,
+  UsageLog,
 } from "./types";
 
 const DATA_DIR =
@@ -16,70 +13,14 @@ const DATA_DIR =
   (process.env.K_SERVICE
     ? "/tmp/railkit-data"
     : path.join(process.cwd(), ".data"));
-const DATA_FILE = path.join(DATA_DIR, "railkit.json");
+const DATA_FILE = path.join(DATA_DIR, "railkit-v2.json");
 
-function defaultNexusEntries(): NexusEntry[] {
-  return [
-    {
-      jurisdiction: "US-CA",
-      label: "United States — California",
-      currency: "USD",
-      thresholdAmount: 500000,
-      currentSalesAmount: 0,
-      transactionCount: 0,
-      status: "safe",
-      note: "California economic nexus threshold ($500k/yr). Zero-rated Indian SaaS export.",
-    },
-    {
-      jurisdiction: "US-NY",
-      label: "United States — New York",
-      currency: "USD",
-      thresholdAmount: 500000,
-      currentSalesAmount: 0,
-      transactionCount: 0,
-      status: "safe",
-      note: "New York economic nexus threshold ($500k + 100 txns/yr).",
-    },
-    {
-      jurisdiction: "US-TX",
-      label: "United States — Texas",
-      currency: "USD",
-      thresholdAmount: 500000,
-      currentSalesAmount: 0,
-      transactionCount: 0,
-      status: "safe",
-      note: "Texas economic nexus threshold ($500k/yr).",
-    },
-    {
-      jurisdiction: "EU-DE",
-      label: "European Union — Germany (OSS)",
-      currency: "EUR",
-      thresholdAmount: 10000,
-      currentSalesAmount: 0,
-      transactionCount: 0,
-      status: "safe",
-      note: "EU VAT OSS threshold (€10k cross-border B2C / Reverse Charge for B2B).",
-    },
-    {
-      jurisdiction: "IN-KA",
-      label: "India — Domestic (INR + PPP)",
-      currency: "INR",
-      thresholdAmount: 2000000,
-      currentSalesAmount: 0,
-      transactionCount: 0,
-      status: "domestic",
-      note: "Domestic INR supply with Geo-PPP 40% discount.",
-    },
-  ];
-}
-
-function createInitialState(): RailKitState {
+function createInitialStore(): RailKitStore {
   return {
-    workspace: null,
+    projects: [],
     customers: [],
-    licenses: [],
-    events: [],
-    nexus: defaultNexusEntries(),
+    usageLogs: [],
+    processedSessions: [],
     updatedAt: new Date().toISOString(),
   };
 }
@@ -90,291 +31,281 @@ function ensureDataDir(): void {
   }
 }
 
-export function readState(): RailKitState {
+export function readStore(): RailKitStore {
   ensureDataDir();
   if (!fs.existsSync(DATA_FILE)) {
-    const initial = createInitialState();
-    writeState(initial);
+    const initial = createInitialStore();
+    writeStore(initial);
     return initial;
   }
   try {
     const raw = fs.readFileSync(DATA_FILE, "utf8");
-    const parsed = JSON.parse(raw) as Partial<RailKitState>;
+    const parsed = JSON.parse(raw) as Partial<RailKitStore>;
     return {
-      workspace: parsed.workspace ?? null,
+      projects: Array.isArray(parsed.projects) ? parsed.projects : [],
       customers: Array.isArray(parsed.customers) ? parsed.customers : [],
-      licenses: Array.isArray(parsed.licenses) ? parsed.licenses : [],
-      events: Array.isArray(parsed.events) ? parsed.events : [],
-      nexus:
-        Array.isArray(parsed.nexus) && parsed.nexus.length > 0
-          ? parsed.nexus
-          : defaultNexusEntries(),
+      usageLogs: Array.isArray(parsed.usageLogs) ? parsed.usageLogs : [],
+      processedSessions: Array.isArray(parsed.processedSessions)
+        ? parsed.processedSessions
+        : [],
       updatedAt: parsed.updatedAt ?? new Date().toISOString(),
     };
   } catch {
-    const initial = createInitialState();
-    writeState(initial);
+    const initial = createInitialStore();
+    writeStore(initial);
     return initial;
   }
 }
 
-export function writeState(state: RailKitState): void {
+export function writeStore(store: RailKitStore): void {
   ensureDataDir();
-  state.updatedAt = new Date().toISOString();
-  const tmpFile = `${DATA_FILE}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmpFile, JSON.stringify(state, null, 2), "utf8");
+  store.updatedAt = new Date().toISOString();
+  const tmpFile = `${DATA_FILE}.${process.pid}.${Date.now()}.${crypto
+    .randomBytes(2)
+    .toString("hex")}.tmp`;
+  fs.writeFileSync(tmpFile, JSON.stringify(store, null, 2), "utf8");
   fs.renameSync(tmpFile, DATA_FILE);
 }
 
-export function saveWorkspace(workspace: ProvisionedWorkspace): RailKitState {
-  const state = readState();
-  state.workspace = workspace;
-  writeState(state);
-  return state;
+// ── Projects ───────────────────────────────────────────────────────────────
+
+export function listProjects(): Project[] {
+  return readStore().projects;
 }
 
-export function upsertCustomer(customer: CustomerRecord): RailKitState {
-  const state = readState();
-  const idx = state.customers.findIndex(
-    (c) =>
-      c.id === customer.id ||
-      c.stripeCustomerId === customer.stripeCustomerId
+export function getProjectBySlug(slug: string): Project | null {
+  const normalized = slug.trim().toLowerCase();
+  return (
+    readStore().projects.find((p) => p.slug.toLowerCase() === normalized) ??
+    null
+  );
+}
+
+export function getProjectById(id: string): Project | null {
+  return readStore().projects.find((p) => p.id === id) ?? null;
+}
+
+export function getProjectByApiKey(apiKey: string): Project | null {
+  const trimmed = apiKey.trim();
+  if (!trimmed) return null;
+  return readStore().projects.find((p) => p.apiKey === trimmed) ?? null;
+}
+
+export function saveProject(project: Project): Project {
+  const store = readStore();
+  const idx = store.projects.findIndex(
+    (p) => p.id === project.id || p.slug === project.slug
   );
   if (idx >= 0) {
-    state.customers[idx] = customer;
+    store.projects[idx] = project;
   } else {
-    state.customers.unshift(customer);
+    store.projects.unshift(project);
   }
-  writeState(state);
-  return state;
+  writeStore(store);
+  return project;
 }
 
-export function getCustomerById(idOrStripeId: string): CustomerRecord | null {
-  const state = readState();
+export function updateProjectBySlug(
+  slug: string,
+  updater: (project: Project) => Project
+): Project | null {
+  const store = readStore();
+  const idx = store.projects.findIndex(
+    (p) => p.slug.toLowerCase() === slug.trim().toLowerCase()
+  );
+  if (idx < 0) return null;
+  store.projects[idx] = updater(store.projects[idx]);
+  writeStore(store);
+  return store.projects[idx];
+}
+
+export function deleteProjectBySlug(slug: string): boolean {
+  const store = readStore();
+  const target = store.projects.find(
+    (p) => p.slug.toLowerCase() === slug.trim().toLowerCase()
+  );
+  if (!target) return false;
+  store.projects = store.projects.filter((p) => p.id !== target.id);
+  store.customers = store.customers.filter((c) => c.projectId !== target.id);
+  store.usageLogs = store.usageLogs.filter((u) => u.projectId !== target.id);
+  writeStore(store);
+  return true;
+}
+
+export function ensureUniqueSlug(baseSlug: string): string {
+  const store = readStore();
+  const existing = new Set(store.projects.map((p) => p.slug.toLowerCase()));
+  const clean =
+    baseSlug
+      .toLowerCase()
+      .replace(/[^a-z0-9-]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 32) || "site";
+
+  if (!existing.has(clean)) return clean;
+  for (let i = 2; i < 100; i++) {
+    const candidate = `${clean}-${i}`;
+    if (!existing.has(candidate)) return candidate;
+  }
+  return `${clean}-${crypto.randomBytes(2).toString("hex")}`;
+}
+
+// ── Customers ──────────────────────────────────────────────────────────────
+
+export function upsertCustomer(customer: ProjectCustomer): ProjectCustomer {
+  const store = readStore();
+  const idx = store.customers.findIndex(
+    (c) =>
+      c.id === customer.id ||
+      c.stripeCustomerId === customer.stripeCustomerId ||
+      (c.projectId === customer.projectId &&
+        c.externalUserId.toLowerCase() === customer.externalUserId.toLowerCase())
+  );
+  if (idx >= 0) {
+    store.customers[idx] = customer;
+  } else {
+    store.customers.unshift(customer);
+  }
+  writeStore(store);
+  return customer;
+}
+
+export function getCustomerById(idOrStripeId: string): ProjectCustomer | null {
+  const store = readStore();
   return (
-    state.customers.find(
+    store.customers.find(
       (c) => c.id === idOrStripeId || c.stripeCustomerId === idOrStripeId
     ) ?? null
   );
 }
 
-export function appendEvent(event: UsageEventRecord): RailKitState {
-  const state = readState();
-  state.events.unshift(event);
-  if (state.events.length > 150) {
-    state.events = state.events.slice(0, 150);
-  }
-  writeState(state);
-  return state;
-}
-
-export function generateLicenseKey(
-  customerId: string,
-  stripeCustomerId: string,
-  maxDevices = 2
-): LicenseKey {
-  const token = crypto.randomBytes(14).toString("hex");
-  const license: LicenseKey = {
-    id: `lic_${crypto.randomBytes(6).toString("hex")}`,
-    key: `rk_live_${token}`,
-    customerId,
-    stripeCustomerId,
-    status: "active",
-    maxDevices,
-    devices: [
-      {
-        deviceId: `dev_${crypto.randomBytes(4).toString("hex")}`,
-        label: "Primary Web Session",
-        activatedAt: new Date().toISOString(),
-      },
-    ],
-    createdAt: new Date().toISOString(),
-  };
-
-  const state = readState();
-  state.licenses.unshift(license);
-  writeState(state);
-  return license;
-}
-
-export function activateLicenseDevice(
-  key: string,
-  deviceLabel: string
-): {
-  ok: boolean;
-  reason?: string;
-  license?: LicenseKey;
-} {
-  const state = readState();
-  const license = state.licenses.find((l) => l.key === key);
-  if (!license) {
-    return { ok: false, reason: "LICENSE_NOT_FOUND" };
-  }
-  if (license.status === "revoked") {
-    return { ok: false, reason: "LICENSE_REVOKED", license };
-  }
-
-  const existing = license.devices.find(
-    (d) => d.label.toLowerCase() === deviceLabel.trim().toLowerCase()
+export function findProjectCustomer(
+  projectId: string,
+  externalUserIdOrEmail: string
+): ProjectCustomer | null {
+  const needle = externalUserIdOrEmail.trim().toLowerCase();
+  if (!needle) return null;
+  const store = readStore();
+  return (
+    store.customers.find(
+      (c) =>
+        c.projectId === projectId &&
+        (c.externalUserId.toLowerCase() === needle ||
+          c.email.toLowerCase() === needle ||
+          c.id === externalUserIdOrEmail ||
+          c.stripeCustomerId === externalUserIdOrEmail)
+    ) ?? null
   );
-  if (existing) {
-    return { ok: true, license };
-  }
-
-  if (license.devices.length >= license.maxDevices) {
-    return {
-      ok: false,
-      reason: `MAX_DEVICES_REACHED (${license.devices.length}/${license.maxDevices})`,
-      license,
-    };
-  }
-
-  license.devices.push({
-    deviceId: `dev_${crypto.randomBytes(4).toString("hex")}`,
-    label: deviceLabel.trim() || `Device #${license.devices.length + 1}`,
-    activatedAt: new Date().toISOString(),
-  });
-
-  state.events.unshift({
-    id: `evt_${crypto.randomBytes(5).toString("hex")}`,
-    timestamp: new Date().toISOString(),
-    customerId: license.customerId,
-    stripeCustomerId: license.stripeCustomerId,
-    action: "license",
-    creditsConsumed: 0,
-    revenueUsd: 0,
-    shadowCogsUsd: 0,
-    marginPercent: 100,
-    gatekeeperLatencyMs: 1.4,
-    status: "info",
-    summary: `Activated device "${deviceLabel}" on ${license.key.slice(0, 14)}… (${license.devices.length}/${license.maxDevices})`,
-  });
-
-  writeState(state);
-  return { ok: true, license };
 }
 
-export function revokeLicenseKey(
-  licenseIdOrKey: string,
-  reason = "Revoked by founder"
-): LicenseKey | null {
-  const state = readState();
-  const license = state.licenses.find(
-    (l) =>
-      l.id === licenseIdOrKey ||
-      l.key === licenseIdOrKey ||
-      l.stripeCustomerId === licenseIdOrKey
+export function revokeCustomerByStripeId(stripeCustomerId: string): boolean {
+  const store = readStore();
+  const customer = store.customers.find(
+    (c) => c.stripeCustomerId === stripeCustomerId
   );
-  if (!license) return null;
-
-  license.status = "revoked";
-  license.revokedAt = new Date().toISOString();
-  license.revokedReason = reason;
-
-  state.events.unshift({
-    id: `evt_${crypto.randomBytes(5).toString("hex")}`,
-    timestamp: new Date().toISOString(),
-    customerId: license.customerId,
-    stripeCustomerId: license.stripeCustomerId,
-    action: "license",
-    creditsConsumed: 0,
-    revenueUsd: 0,
-    shadowCogsUsd: 0,
-    marginPercent: 0,
-    gatekeeperLatencyMs: 1.1,
-    status: "revoked",
-    summary: `License ${license.key.slice(0, 14)}… revoked (${reason})`,
-  });
-
-  writeState(state);
-  return license;
+  if (!customer) return false;
+  customer.status = "revoked";
+  writeStore(store);
+  return true;
 }
 
-export function recordNexusSale(
-  region: RegionCode,
-  amountMajor: number
-): RailKitState {
-  const state = readState();
-  const jurisdictionMap: Record<RegionCode, string> = {
-    US: "US-CA",
-    EU: "EU-DE",
-    IN: "IN-KA",
-  };
-  const target = jurisdictionMap[region];
-  const entry = state.nexus.find((n) => n.jurisdiction === target);
-  if (entry) {
-    entry.currentSalesAmount = Number(
-      (entry.currentSalesAmount + amountMajor).toFixed(2)
-    );
-    entry.transactionCount += 1;
-    if (entry.status !== "domestic") {
-      const ratio = entry.currentSalesAmount / entry.thresholdAmount;
-      if (ratio >= 1) {
-        entry.status = "threshold_reached";
-      } else if (ratio >= 0.75) {
-        entry.status = "approaching";
-      } else {
-        entry.status = "safe";
-      }
+// ── Sessions ───────────────────────────────────────────────────────────────
+
+export function isSessionProcessed(sessionId: string): boolean {
+  return readStore().processedSessions.includes(sessionId);
+}
+
+export function markSessionProcessed(sessionId: string): void {
+  const store = readStore();
+  if (!store.processedSessions.includes(sessionId)) {
+    store.processedSessions.push(sessionId);
+    if (store.processedSessions.length > 500) {
+      store.processedSessions = store.processedSessions.slice(-500);
     }
+    writeStore(store);
   }
-  writeState(state);
-  return state;
 }
 
-export interface CreditReservationResult {
+// ── Usage Logs & Atomic Metering ───────────────────────────────────────────
+
+export function appendUsageLog(log: UsageLog): UsageLog {
+  const store = readStore();
+  store.usageLogs.unshift(log);
+  if (store.usageLogs.length > 500) {
+    store.usageLogs = store.usageLogs.slice(0, 500);
+  }
+  writeStore(store);
+  return log;
+}
+
+export interface AtomicMeterAttempt {
   allowed: boolean;
-  reason?: "CUSTOMER_NOT_FOUND" | "LICENSE_REVOKED" | "INSUFFICIENT_CREDITS";
-  latencyMs: number;
+  reason?: "CUSTOMER_NOT_FOUND" | "CUSTOMER_REVOKED" | "INSUFFICIENT_CREDITS";
   remainingCredits: number;
-  customer?: CustomerRecord;
+  customer?: ProjectCustomer;
+  latencyMs: number;
 }
 
-export function reserveAndDeductCredits(
-  customerId: string,
-  creditsNeeded: number
-): CreditReservationResult {
+export function atomicDeductCustomerCredits(
+  projectId: string,
+  externalUserId: string,
+  creditsRequired: number,
+  providerCostUsd: number,
+  billedUsd: number
+): AtomicMeterAttempt {
   const start = performance.now();
-  const state = readState();
-  const customer = state.customers.find(
-    (c) => c.id === customerId || c.stripeCustomerId === customerId
+  const store = readStore();
+  const needle = externalUserId.trim().toLowerCase();
+
+  const customer = store.customers.find(
+    (c) =>
+      c.projectId === projectId &&
+      (c.externalUserId.toLowerCase() === needle ||
+        c.email.toLowerCase() === needle ||
+        c.id === externalUserId ||
+        c.stripeCustomerId === externalUserId)
   );
 
   if (!customer) {
     return {
       allowed: false,
       reason: "CUSTOMER_NOT_FOUND",
-      latencyMs: Number((performance.now() - start).toFixed(2)),
       remainingCredits: 0,
+      latencyMs: Number(Math.max(0.3, performance.now() - start).toFixed(2)),
     };
   }
 
-  const license = state.licenses.find(
-    (l) => l.id === customer.licenseKeyId || l.customerId === customer.id
-  );
-  if (license && license.status === "revoked") {
+  const remaining = Math.max(0, customer.creditsGranted - customer.creditsUsed);
+
+  if (customer.status === "revoked") {
     return {
       allowed: false,
-      reason: "LICENSE_REVOKED",
-      latencyMs: Number((performance.now() - start).toFixed(2)),
-      remainingCredits: customer.creditsBalance,
+      reason: "CUSTOMER_REVOKED",
+      remainingCredits: remaining,
       customer,
+      latencyMs: Number(Math.max(0.3, performance.now() - start).toFixed(2)),
     };
   }
 
-  if (customer.creditsBalance < creditsNeeded) {
+  if (remaining < creditsRequired) {
     return {
       allowed: false,
       reason: "INSUFFICIENT_CREDITS",
-      latencyMs: Number((performance.now() - start).toFixed(2)),
-      remainingCredits: customer.creditsBalance,
+      remainingCredits: remaining,
       customer,
+      latencyMs: Number(Math.max(0.3, performance.now() - start).toFixed(2)),
     };
   }
 
-  customer.creditsBalance -= creditsNeeded;
-  customer.creditsUsedTotal += creditsNeeded;
-  writeState(state);
+  customer.creditsUsed += creditsRequired;
+  customer.totalTokenCostUsd = Number(
+    (customer.totalTokenCostUsd + providerCostUsd).toFixed(6)
+  );
+  customer.totalBilledUsd = Number(
+    (customer.totalBilledUsd + billedUsd).toFixed(6)
+  );
+
+  writeStore(store);
 
   const latencyMs = Number(
     Math.max(0.4, Math.min(4.8, performance.now() - start)).toFixed(2)
@@ -382,57 +313,8 @@ export function reserveAndDeductCredits(
 
   return {
     allowed: true,
-    latencyMs,
-    remainingCredits: customer.creditsBalance,
+    remainingCredits: Math.max(0, customer.creditsGranted - customer.creditsUsed),
     customer,
-  };
-}
-
-export function computePnlSummary(state: RailKitState) {
-  const meteredEvents = state.events.filter(
-    (e) =>
-      e.status === "allowed" &&
-      (e.action === "standard" ||
-        e.action === "burst" ||
-        e.action === "heavy_reasoning")
-  );
-  const totalRevenueUsd = meteredEvents.reduce((acc, e) => acc + e.revenueUsd, 0);
-  const totalShadowCogsUsd = meteredEvents.reduce(
-    (acc, e) => acc + e.shadowCogsUsd,
-    0
-  );
-  const grossProfitUsd = totalRevenueUsd - totalShadowCogsUsd;
-  const grossMarginPercent =
-    totalRevenueUsd > 0
-      ? Number(((grossProfitUsd / totalRevenueUsd) * 100).toFixed(1))
-      : state.workspace?.blueprint.targetGrossMarginPercent ?? 78;
-
-  const avgGatekeeperLatencyMs =
-    meteredEvents.length > 0
-      ? Number(
-          (
-            meteredEvents.reduce((acc, e) => acc + e.gatekeeperLatencyMs, 0) /
-            meteredEvents.length
-          ).toFixed(2)
-        )
-      : 1.8;
-
-  const blocked402Count = state.events.filter(
-    (e) => e.status === "blocked_402"
-  ).length;
-
-  return {
-    totalRevenueUsd: Number(totalRevenueUsd.toFixed(4)),
-    totalShadowCogsUsd: Number(totalShadowCogsUsd.toFixed(4)),
-    grossProfitUsd: Number(grossProfitUsd.toFixed(4)),
-    grossMarginPercent,
-    totalMeteredCalls: meteredEvents.length,
-    totalCreditsBurned: meteredEvents.reduce(
-      (acc, e) => acc + e.creditsConsumed,
-      0
-    ),
-    avgGatekeeperLatencyMs,
-    blocked402Count,
-    marginAlert: totalRevenueUsd > 0 && grossMarginPercent < 55,
+    latencyMs,
   };
 }

@@ -2,14 +2,12 @@ import crypto from "crypto";
 import { NextResponse } from "next/server";
 import { getStripe, isStripeConfigured } from "@/lib/stripe";
 import {
-  appendEvent,
-  generateLicenseKey,
   getCustomerById,
-  readState,
-  recordNexusSale,
+  getProjectById,
+  isSessionProcessed,
+  markSessionProcessed,
   upsertCustomer,
 } from "@/lib/store";
-import type { RegionCode } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -47,144 +45,74 @@ export async function GET(req: Request) {
       );
     }
 
-    const state = readState();
-    const workspace = state.workspace;
-    if (!workspace) {
-      return NextResponse.json(
-        { error: "No provisioned workspace found." },
-        { status: 400 }
-      );
-    }
-
+    const projectId = session.metadata?.railkit_project_id || "";
+    const localCustomerId = session.metadata?.railkit_customer_id || "";
     const stripeCustomerId =
       typeof session.customer === "string"
         ? session.customer
         : session.customer?.id || "";
 
-    const localCustomerId = session.metadata?.railkit_customer_id || stripeCustomerId;
-    const customer = getCustomerById(localCustomerId) || getCustomerById(stripeCustomerId);
+    const project = getProjectById(projectId);
+    const customer =
+      getCustomerById(localCustomerId) || getCustomerById(stripeCustomerId);
 
-    if (!customer) {
+    if (!project || !customer) {
       return NextResponse.json(
-        { error: "Customer record not found for checkout session." },
+        { error: "Project or customer record not found for checkout session." },
         { status: 404 }
       );
     }
 
-    // Idempotency guard: if already fulfilled, return current customer + license
-    if (customer.fulfilledSessionIds.includes(session.id)) {
-      const existingLicense = state.licenses.find(
-        (l) => l.id === customer.licenseKeyId || l.customerId === customer.id
-      );
+    const packId = session.metadata?.railkit_pack_id || "";
+    const pack =
+      project.packs.find((p) => p.id === packId) ?? project.packs[0];
+    const creditsToGrant =
+      Number(session.metadata?.railkit_credits) || pack?.credits || 10000;
+
+    // Idempotency guard
+    if (isSessionProcessed(session.id)) {
       return NextResponse.json({
         verified: true,
         alreadyFulfilled: true,
+        projectSlug: project.slug,
+        packName: pack?.name ?? "Credit Pack",
+        creditsGrantedNow: creditsToGrant,
         customer,
-        license: existingLicense ?? null,
       });
     }
 
-    const mode = session.metadata?.railkit_mode === "topup" ? "topup" : "initial";
-    const currency = (session.currency || customer.currency || "usd").toLowerCase();
-    const amountMajor = (session.amount_total || 0) / 100;
-    const region: RegionCode =
-      (session.metadata?.railkit_region as RegionCode) || customer.region || "US";
+    const currency = (
+      session.currency ||
+      customer.currency ||
+      "usd"
+    ).toLowerCase();
+    const amountPaidMajor = (session.amount_total || 0) / 100;
+    const paidUsd =
+      currency === "usd"
+        ? amountPaidMajor
+        : currency === "eur"
+          ? Number((amountPaidMajor / 0.92).toFixed(2))
+          : Number((amountPaidMajor / 84).toFixed(2));
 
-    let creditGrantId: string | null = null;
-    let grantNote: string | undefined;
-
-    if (mode === "topup") {
-      const topupCredits = workspace.blueprint.topupCredits || 1000;
-      const grantMinorValue =
-        currency === "inr"
-          ? Math.round(topupCredits * 84)
-          : currency === "eur"
-          ? Math.round(topupCredits * 0.92)
-          : topupCredits;
-
-      try {
-        const grant = await stripe.billing.creditGrants.create({
-          customer: customer.stripeCustomerId,
-          name: `RailKit Paid Top-Up (${topupCredits} ${workspace.blueprint.unitLabel})`,
-          category: "paid",
-          priority: 15,
-          amount: {
-            type: "monetary",
-            monetary: {
-              value: grantMinorValue,
-              currency,
-            },
-          },
-          applicability_config: {
-            scope: {
-              price_type: "metered",
-            },
-          },
-        });
-        creditGrantId = grant.id;
-      } catch (grantErr) {
-        grantNote =
-          grantErr instanceof Error ? grantErr.message : "Credit grant note";
-      }
-
-      customer.creditsBalance += topupCredits;
-      customer.creditsGrantedTotal += topupCredits;
-      customer.fulfilledSessionIds.push(session.id);
-      if (creditGrantId) customer.creditGrantIds.push(creditGrantId);
-      upsertCustomer(customer);
-      recordNexusSale(region, amountMajor);
-
-      appendEvent({
-        id: `evt_${crypto.randomBytes(5).toString("hex")}`,
-        timestamp: new Date().toISOString(),
-        customerId: customer.id,
-        stripeCustomerId: customer.stripeCustomerId,
-        action: "topup",
-        creditsConsumed: 0,
-        revenueUsd: currency === "usd" ? amountMajor : Number((amountMajor * 1.0).toFixed(2)),
-        shadowCogsUsd: 0,
-        marginPercent: 100,
-        gatekeeperLatencyMs: 0,
-        status: "info",
-        summary: `Top-up verified (+${topupCredits} credits)${
-          creditGrantId ? ` · Stripe Credit Grant ${creditGrantId}` : ""
-        }${grantNote ? ` (${grantNote})` : ""}`,
-      });
-
-      const updatedState = readState();
-      const license = updatedState.licenses.find(
-        (l) => l.id === customer.licenseKeyId || l.customerId === customer.id
-      );
-
-      return NextResponse.json({
-        verified: true,
-        mode: "topup",
-        customer,
-        license: license ?? null,
-        creditGrantId,
-      });
-    }
-
-    // Initial fulfillment:
-    // 1. Issue Stripe Paid Credit Grant (500 credits = $5.00 monetary credit towards metered usage)
-    const includedCredits = workspace.blueprint.includedCredits || 500;
+    // 1. Issue Stripe Paid Credit Grant towards metered usage
     const grantMinorValue =
       currency === "inr"
-        ? Math.round(includedCredits * 84)
+        ? Math.round(creditsToGrant * 8.4)
         : currency === "eur"
-        ? Math.round(includedCredits * 0.92)
-        : includedCredits;
+          ? Math.round(creditsToGrant * 0.092)
+          : Math.round(creditsToGrant * 0.1);
 
+    let creditGrantId: string | null = null;
     try {
       const grant = await stripe.billing.creditGrants.create({
         customer: customer.stripeCustomerId,
-        name: `RailKit Starter Credit Grant (${includedCredits} ${workspace.blueprint.unitLabel})`,
+        name: `${project.name} — ${pack?.name ?? "Credit Pack"} (${creditsToGrant.toLocaleString()} ${project.creditUnitName})`,
         category: "paid",
         priority: 20,
         amount: {
           type: "monetary",
           monetary: {
-            value: grantMinorValue,
+            value: Math.max(100, grantMinorValue),
             currency,
           },
         },
@@ -195,101 +123,83 @@ export async function GET(req: Request) {
         },
       });
       creditGrantId = grant.id;
-    } catch (grantErr) {
-      grantNote =
-        grantErr instanceof Error ? grantErr.message : "Credit grant note";
+    } catch {
+      // Non-fatal if sandbox rejects grant currency mismatch
     }
 
-    // 2. Create Metered Subscription on the customer (attached to Test Clock)
+    // 2. Ensure customer has an active metered subscription on the project's meter
     let subscriptionId = customer.subscriptionId;
     if (!subscriptionId) {
       try {
         const sub = await stripe.subscriptions.create({
           customer: customer.stripeCustomerId,
           currency,
-          items: [{ price: workspace.stripe.meteredPriceId }],
+          items: [{ price: project.stripe.meteredPriceId }],
           billing_mode: { type: "flexible" },
           metadata: {
-            railkit_workspace_id: workspace.id,
-            railkit_region: region,
+            railkit_project_id: project.id,
+            railkit_project_slug: project.slug,
+            railkit_external_user_id: customer.externalUserId,
           },
         });
         subscriptionId = sub.id;
       } catch {
-        // Fallback without billing_mode if account/API version prefers default
         try {
           const sub = await stripe.subscriptions.create({
             customer: customer.stripeCustomerId,
             currency,
-            items: [{ price: workspace.stripe.meteredPriceId }],
+            items: [{ price: project.stripe.meteredPriceId }],
             metadata: {
-              railkit_workspace_id: workspace.id,
-              railkit_region: region,
+              railkit_project_id: project.id,
+              railkit_project_slug: project.slug,
+              railkit_external_user_id: customer.externalUserId,
             },
           });
           subscriptionId = sub.id;
         } catch {
-          // Keep going gracefully
+          // Graceful fallback
         }
       }
     }
 
-    // 3. Mint cryptographic License Key (max 2 devices) & store in Stripe Customer metadata
-    const license = generateLicenseKey(
-      customer.id,
-      customer.stripeCustomerId,
-      2
-    );
+    // 3. Ensure cryptographic rk_live_... license key is minted
+    if (!customer.licenseKey || !customer.licenseKey.startsWith("rk_live_")) {
+      customer.licenseKey = `rk_live_${crypto.randomBytes(14).toString("hex")}`;
+    }
 
     try {
       await stripe.customers.update(customer.stripeCustomerId, {
         metadata: {
-          railkit_region: region,
-          railkit_workspace_id: workspace.id,
-          railkit_license_key: license.key,
+          railkit_project_id: project.id,
+          railkit_project_slug: project.slug,
+          railkit_external_user_id: customer.externalUserId,
+          railkit_license_key: customer.licenseKey,
           export_guardrails: "active",
         },
       });
     } catch {
-      // Non-fatal metadata update
+      // Non-fatal
     }
 
     customer.subscriptionId = subscriptionId;
-    customer.creditsBalance += includedCredits;
-    customer.creditsGrantedTotal += includedCredits;
-    customer.licenseKeyId = license.id;
-    customer.fulfilledSessionIds.push(session.id);
-    if (creditGrantId) customer.creditGrantIds.push(creditGrantId);
+    customer.creditsGranted += creditsToGrant;
+    customer.totalPaidUsd = Number((customer.totalPaidUsd + paidUsd).toFixed(2));
+    customer.status = "active";
 
     upsertCustomer(customer);
-    recordNexusSale(region, amountMajor);
-
-    appendEvent({
-      id: `evt_${crypto.randomBytes(5).toString("hex")}`,
-      timestamp: new Date().toISOString(),
-      customerId: customer.id,
-      stripeCustomerId: customer.stripeCustomerId,
-      action: "checkout",
-      creditsConsumed: 0,
-      revenueUsd: currency === "usd" ? amountMajor : Number(amountMajor.toFixed(2)),
-      shadowCogsUsd: 0,
-      marginPercent: 100,
-      gatekeeperLatencyMs: 0,
-      status: "info",
-      summary: `Checkout verified (${region} · ${currency.toUpperCase()} ${amountMajor.toFixed(
-        2
-      )}) · Minted ${license.key.slice(0, 14)}… · +${includedCredits} credits${
-        creditGrantId ? ` · Grant ${creditGrantId}` : ""
-      }${grantNote ? ` (${grantNote})` : ""}`,
-    });
+    markSessionProcessed(session.id);
 
     return NextResponse.json({
       verified: true,
-      mode: "initial",
-      customer,
-      license,
+      alreadyFulfilled: false,
+      projectSlug: project.slug,
+      packName: pack?.name ?? "Credit Pack",
+      creditsGrantedNow: creditsToGrant,
+      amountPaid: amountPaidMajor,
+      currency: currency.toUpperCase(),
       creditGrantId,
       subscriptionId,
+      customer,
     });
   } catch (err) {
     const message =

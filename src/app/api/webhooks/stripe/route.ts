@@ -1,8 +1,14 @@
-import crypto from "crypto";
 import { NextResponse } from "next/server";
 import type Stripe from "stripe";
 import { getStripe, isStripeConfigured } from "@/lib/stripe";
-import { appendEvent, revokeLicenseKey } from "@/lib/store";
+import {
+  getCustomerById,
+  getProjectById,
+  isSessionProcessed,
+  markSessionProcessed,
+  revokeCustomerByStripeId,
+  upsertCustomer,
+} from "@/lib/store";
 
 export async function POST(req: Request) {
   if (!isStripeConfigured()) {
@@ -34,73 +40,51 @@ export async function POST(req: Request) {
             ? charge.customer
             : charge.customer?.id || "";
         if (stripeCustomerId) {
-          revokeLicenseKey(
-            stripeCustomerId,
-            "Auto-revoked on Stripe charge.refunded webhook"
-          );
+          revokeCustomerByStripeId(stripeCustomerId);
         }
-        break;
-      }
-      case "billing.alert.triggered": {
-        appendEvent({
-          id: `evt_${crypto.randomBytes(5).toString("hex")}`,
-          timestamp: new Date().toISOString(),
-          customerId: "system",
-          stripeCustomerId: "system",
-          action: "webhook",
-          creditsConsumed: 0,
-          revenueUsd: 0,
-          shadowCogsUsd: 0,
-          marginPercent: 100,
-          gatekeeperLatencyMs: 0,
-          status: "info",
-          summary: `Stripe Billing Alert Triggered (${event.id}) — usage threshold crossed.`,
-        });
-        break;
-      }
-      case "invoice.paid": {
-        const invoice = event.data.object as Stripe.Invoice;
-        const stripeCustomerId =
-          typeof invoice.customer === "string"
-            ? invoice.customer
-            : invoice.customer?.id || "system";
-        appendEvent({
-          id: `evt_${crypto.randomBytes(5).toString("hex")}`,
-          timestamp: new Date().toISOString(),
-          customerId: stripeCustomerId,
-          stripeCustomerId,
-          action: "webhook",
-          creditsConsumed: 0,
-          revenueUsd: Number(((invoice.amount_paid || 0) / 100).toFixed(2)),
-          shadowCogsUsd: 0,
-          marginPercent: 100,
-          gatekeeperLatencyMs: 0,
-          status: "info",
-          summary: `Stripe invoice.paid (${invoice.number || invoice.id}) — ${(
-            (invoice.amount_paid || 0) / 100
-          ).toFixed(2)} ${(invoice.currency || "usd").toUpperCase()}`,
-        });
         break;
       }
       case "checkout.session.completed": {
         const session = event.data.object as Stripe.Checkout.Session;
-        appendEvent({
-          id: `evt_${crypto.randomBytes(5).toString("hex")}`,
-          timestamp: new Date().toISOString(),
-          customerId: session.metadata?.railkit_customer_id || "system",
-          stripeCustomerId:
-            typeof session.customer === "string" ? session.customer : "system",
-          action: "webhook",
-          creditsConsumed: 0,
-          revenueUsd: Number(((session.amount_total || 0) / 100).toFixed(2)),
-          shadowCogsUsd: 0,
-          marginPercent: 100,
-          gatekeeperLatencyMs: 0,
-          status: "info",
-          summary: `Stripe webhook checkout.session.completed (${session.id})`,
-        });
+        if (
+          session.payment_status === "paid" &&
+          !isSessionProcessed(session.id)
+        ) {
+          const projectId = session.metadata?.railkit_project_id || "";
+          const localCustomerId = session.metadata?.railkit_customer_id || "";
+          const stripeCustomerId =
+            typeof session.customer === "string"
+              ? session.customer
+              : session.customer?.id || "";
+          const project = getProjectById(projectId);
+          const customer =
+            getCustomerById(localCustomerId) ||
+            getCustomerById(stripeCustomerId);
+
+          if (project && customer) {
+            const credits = Number(session.metadata?.railkit_credits) || 10000;
+            const currency = (session.currency || "usd").toLowerCase();
+            const amountMajor = (session.amount_total || 0) / 100;
+            const paidUsd =
+              currency === "usd"
+                ? amountMajor
+                : currency === "eur"
+                  ? Number((amountMajor / 0.92).toFixed(2))
+                  : Number((amountMajor / 84).toFixed(2));
+
+            customer.creditsGranted += credits;
+            customer.totalPaidUsd = Number(
+              (customer.totalPaidUsd + paidUsd).toFixed(2)
+            );
+            customer.status = "active";
+            upsertCustomer(customer);
+            markSessionProcessed(session.id);
+          }
+        }
         break;
       }
+      case "billing.alert.triggered":
+      case "invoice.paid":
       default:
         break;
     }

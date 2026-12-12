@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getAppUrl, getStripe, isStripeConfigured } from "@/lib/stripe";
-import { getCustomerById, readState } from "@/lib/store";
+import { getCustomerById, readStore } from "@/lib/store";
 
 export async function POST(req: Request) {
   if (!isStripeConfigured()) {
@@ -15,10 +15,10 @@ export async function POST(req: Request) {
       customerId?: string;
       returnPath?: string;
     };
-    const state = readState();
+    const store = readStore();
     const customer = body.customerId
       ? getCustomerById(body.customerId)
-      : state.customers[0] || null;
+      : store.customers[0] || null;
 
     if (!customer) {
       return NextResponse.json(
@@ -39,7 +39,9 @@ export async function POST(req: Request) {
     return NextResponse.json({ url: portalSession.url });
   } catch (err) {
     const message =
-      err instanceof Error ? err.message : "Failed to create Billing Portal session";
+      err instanceof Error
+        ? err.message
+        : "Failed to create Billing Portal session";
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }

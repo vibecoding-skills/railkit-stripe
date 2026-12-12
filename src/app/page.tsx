@@ -1,5 +1,7 @@
-import { FounderDashboard } from "@/components/FounderDashboard";
+import WorkspaceShell from "@/components/WorkspaceShell";
+
+export const dynamic = "force-dynamic";
 
 export default function HomePage() {
-  return <FounderDashboard />;
+  return <WorkspaceShell />;
 }

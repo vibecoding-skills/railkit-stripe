@@ -1,0 +1,1875 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  Activity,
+  Calculator,
+  Check,
+  Code2,
+  Copy,
+  CreditCard,
+  ExternalLink,
+  FastForward,
+  Globe,
+  KeyRound,
+  LayoutDashboard,
+  Loader2,
+  Play,
+  Plus,
+  RefreshCw,
+  ShieldAlert,
+  Sparkles,
+  Trash2,
+  Users,
+  Zap,
+} from "lucide-react";
+import { AI_MODELS, computeModelRateCard, valueTokens } from "@/lib/models";
+import type {
+  Project,
+  ProjectCustomer,
+  StripeAccountStatus,
+  UsageLog,
+} from "@/lib/types";
+import OnboardModal from "./OnboardModal";
+
+type NavTab =
+  | "overview"
+  | "valuation"
+  | "customers"
+  | "embed"
+  | "billing";
+
+interface WorkspacePayload {
+  stripeStatus: StripeAccountStatus;
+  projects: Project[];
+  customers: ProjectCustomer[];
+  usageLogs: UsageLog[];
+}
+
+interface BillingPreviewData {
+  invoicePreview: {
+    currency: string;
+    subtotal: number;
+    total: number;
+    amountDue: number;
+    lines: Array<{
+      description: string | null;
+      amount: number;
+      quantity: number | null;
+    }>;
+  } | null;
+  creditBalance: {
+    availableAmount: number;
+    ledgerAmount: number;
+    currency: string;
+  } | null;
+  previewNote?: string;
+}
+
+export default function WorkspaceShell() {
+  const [data, setData] = useState<WorkspacePayload | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [selectedSlug, setSelectedSlug] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<NavTab>("overview");
+  const [onboardOpen, setOnboardOpen] = useState(false);
+  const [appOrigin, setAppOrigin] = useState("http://localhost:3000");
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  // Token Valuation tab state
+  const [draftMargin, setDraftMargin] = useState(75);
+  const [draftModels, setDraftModels] = useState<string[]>([]);
+  const [savingValuation, setSavingValuation] = useState(false);
+  const [calcModelId, setCalcModelId] = useState("gemini-3.1-flash-lite");
+  const [calcInputTokens, setCalcInputTokens] = useState(25000);
+  const [calcOutputTokens, setCalcOutputTokens] = useState(4000);
+
+  // Customers & Metering Tester state
+  const [meterUserId, setMeterUserId] = useState("");
+  const [meterModelId, setMeterModelId] = useState("gemini-3.1-flash-lite");
+  const [meterInTokens, setMeterInTokens] = useState(40000);
+  const [meterOutTokens, setMeterOutTokens] = useState(8000);
+  const [meteringBusy, setMeteringBusy] = useState(false);
+  const [meterResponse, setMeterResponse] = useState<{
+    status: number;
+    body: Record<string, unknown>;
+  } | null>(null);
+
+  // Embed live widget test toggle
+  const [widgetMounted, setWidgetMounted] = useState(false);
+
+  // Billing tab state
+  const [selectedCustomerId, setSelectedCustomerId] = useState<string>("");
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewData, setPreviewData] = useState<BillingPreviewData | null>(
+    null
+  );
+  const [clockBusy, setClockBusy] = useState(false);
+  const [portalBusy, setPortalBusy] = useState(false);
+  const [billingMessage, setBillingMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      setAppOrigin(window.location.origin);
+    }
+  }, []);
+
+  const loadWorkspace = useCallback(async (preferredSlug?: string) => {
+    try {
+      const res = await fetch("/api/projects", { cache: "no-store" });
+      if (!res.ok) return;
+      const payload = (await res.json()) as WorkspacePayload;
+      setData(payload);
+      setSelectedSlug((prev) => {
+        if (preferredSlug) return preferredSlug;
+        if (prev && payload.projects.some((p) => p.slug === prev)) return prev;
+        return payload.projects[0]?.slug ?? null;
+      });
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadWorkspace();
+  }, [loadWorkspace]);
+
+  const activeProject = useMemo(
+    () =>
+      data?.projects.find((p) => p.slug === selectedSlug) ??
+      data?.projects[0] ??
+      null,
+    [data, selectedSlug]
+  );
+
+  const projectCustomers = useMemo(
+    () =>
+      activeProject
+        ? (data?.customers ?? []).filter(
+            (c) => c.projectId === activeProject.id
+          )
+        : [],
+    [data, activeProject]
+  );
+
+  const projectLogs = useMemo(
+    () =>
+      activeProject
+        ? (data?.usageLogs ?? []).filter(
+            (u) => u.projectId === activeProject.id
+          )
+        : [],
+    [data, activeProject]
+  );
+
+  // Sync local editor state when activeProject changes
+  useEffect(() => {
+    if (!activeProject) return;
+    setDraftMargin(activeProject.targetMarginPercent);
+    setDraftModels(activeProject.selectedModelIds);
+    setCalcModelId(activeProject.selectedModelIds[0] || "gemini-3.1-flash-lite");
+    setMeterModelId(
+      activeProject.selectedModelIds[0] || "gemini-3.1-flash-lite"
+    );
+    setMeterResponse(null);
+    setPreviewData(null);
+    setBillingMessage(null);
+  }, [activeProject]);
+
+  useEffect(() => {
+    if (projectCustomers.length > 0) {
+      setMeterUserId((prev) =>
+        projectCustomers.some((c) => c.externalUserId === prev)
+          ? prev
+          : projectCustomers[0].externalUserId
+      );
+      setSelectedCustomerId((prev) =>
+        projectCustomers.some((c) => c.id === prev)
+          ? prev
+          : projectCustomers[0].id
+      );
+    } else {
+      setMeterUserId("user_123");
+      setSelectedCustomerId("");
+    }
+  }, [projectCustomers]);
+
+  // Mount / unmount real embed.js widget on screen
+  useEffect(() => {
+    const existingScript = document.getElementById("rk-live-test-script");
+    const existingRoot = document.getElementById("railkit-embed-root");
+    if (existingScript) existingScript.remove();
+    if (existingRoot) existingRoot.remove();
+
+    if (widgetMounted && activeProject) {
+      const s = document.createElement("script");
+      s.id = "rk-live-test-script";
+      s.src = `/api/embed.js?t=${Date.now()}`;
+      s.setAttribute("data-project", activeProject.slug);
+      s.setAttribute("data-user", meterUserId || "user_123");
+      document.body.appendChild(s);
+    }
+
+    return () => {
+      const sc = document.getElementById("rk-live-test-script");
+      const rt = document.getElementById("railkit-embed-root");
+      if (sc) sc.remove();
+      if (rt) rt.remove();
+    };
+  }, [widgetMounted, activeProject, meterUserId]);
+
+  const kpis = useMemo(() => {
+    const meteredLogs = projectLogs.filter((l) => l.status === "metered");
+    const meteredRevenue = meteredLogs.reduce((a, l) => a + l.billedUsd, 0);
+    const paidRevenue = projectCustomers.reduce((a, c) => a + c.totalPaidUsd, 0);
+    const totalCogs = meteredLogs.reduce((a, l) => a + l.providerCostUsd, 0);
+    const grossMarginPct =
+      meteredRevenue > 0
+        ? ((meteredRevenue - totalCogs) / meteredRevenue) * 100
+        : activeProject?.targetMarginPercent ?? 75;
+    const totalRemainingCredits = projectCustomers.reduce(
+      (a, c) => a + Math.max(0, c.creditsGranted - c.creditsUsed),
+      0
+    );
+    const blockedCount = projectLogs.filter(
+      (l) => l.status === "blocked_402"
+    ).length;
+
+    return {
+      meteredRevenue,
+      paidRevenue,
+      totalCogs,
+      grossMarginPct,
+      totalRemainingCredits,
+      blockedCount,
+      meteredCalls: meteredLogs.length,
+    };
+  }, [projectLogs, projectCustomers, activeProject]);
+
+  const calcResult = useMemo(
+    () =>
+      valueTokens({
+        modelId: calcModelId,
+        inputTokens: calcInputTokens,
+        outputTokens: calcOutputTokens,
+        targetMarginPercent: draftMargin,
+        creditPriceUsd: activeProject?.creditPriceUsd ?? 0.001,
+      }),
+    [
+      calcModelId,
+      calcInputTokens,
+      calcOutputTokens,
+      draftMargin,
+      activeProject?.creditPriceUsd,
+    ]
+  );
+
+  function copyText(id: string, value: string) {
+    navigator.clipboard.writeText(value);
+    setCopiedId(id);
+    setTimeout(() => setCopiedId(null), 1600);
+  }
+
+  async function handleSaveValuation() {
+    if (!activeProject) return;
+    setSavingValuation(true);
+    try {
+      const res = await fetch(
+        `/api/projects/${encodeURIComponent(activeProject.slug)}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            targetMarginPercent: draftMargin,
+            selectedModelIds: draftModels,
+          }),
+        }
+      );
+      if (res.ok) {
+        await loadWorkspace(activeProject.slug);
+      }
+    } finally {
+      setSavingValuation(false);
+    }
+  }
+
+  async function handleDeleteProject(slug: string) {
+    const res = await fetch(`/api/projects/${encodeURIComponent(slug)}`, {
+      method: "DELETE",
+    });
+    if (res.ok) {
+      setWidgetMounted(false);
+      await loadWorkspace();
+    }
+  }
+
+  async function handleTestMeter(e: React.FormEvent) {
+    e.preventDefault();
+    if (!activeProject) return;
+    setMeteringBusy(true);
+    setMeterResponse(null);
+    try {
+      const res = await fetch("/api/v1/meter", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-api-key": activeProject.apiKey,
+        },
+        body: JSON.stringify({
+          userId: meterUserId.trim() || "user_123",
+          modelId: meterModelId,
+          inputTokens: meterInTokens,
+          outputTokens: meterOutTokens,
+        }),
+      });
+      const body = (await res.json()) as Record<string, unknown>;
+      setMeterResponse({ status: res.status, body });
+      await loadWorkspace(activeProject.slug);
+    } finally {
+      setMeteringBusy(false);
+    }
+  }
+
+  async function handleLoadInvoicePreview(customerId: string) {
+    if (!customerId) return;
+    setPreviewLoading(true);
+    setBillingMessage(null);
+    try {
+      const res = await fetch(
+        `/api/billing/preview?customerId=${encodeURIComponent(customerId)}`
+      );
+      const payload = await res.json();
+      if (res.ok) {
+        setPreviewData(payload as BillingPreviewData);
+      } else {
+        setBillingMessage(payload.error || "Could not load invoice preview.");
+      }
+    } finally {
+      setPreviewLoading(false);
+    }
+  }
+
+  async function handleAdvanceClock(customerId: string) {
+    if (!customerId) return;
+    setClockBusy(true);
+    setBillingMessage(null);
+    try {
+      const res = await fetch("/api/billing/advance-clock", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ customerId, days: 30 }),
+      });
+      const payload = await res.json();
+      if (res.ok) {
+        setBillingMessage(
+          payload.invoice
+            ? `Test Clock advanced +30 days (${payload.clockStatus}) — Invoice ${
+                payload.invoice.number || payload.invoice.id
+              } (${payload.invoice.currency} ${payload.invoice.total.toFixed(2)})`
+            : `Test Clock advanced +30 days (${payload.clockStatus}).`
+        );
+        await loadWorkspace(activeProject?.slug);
+      } else {
+        setBillingMessage(payload.error || "Failed to advance Test Clock.");
+      }
+    } finally {
+      setClockBusy(false);
+    }
+  }
+
+  async function handleOpenPortal(customerId: string) {
+    if (!customerId) return;
+    setPortalBusy(true);
+    setBillingMessage(null);
+    try {
+      const res = await fetch("/api/billing/portal", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ customerId, returnPath: "/" }),
+      });
+      const payload = await res.json();
+      if (res.ok && payload.url) {
+        window.open(payload.url, "_blank", "noopener,noreferrer");
+      } else {
+        setBillingMessage(payload.error || "Failed to open Customer Portal.");
+      }
+    } finally {
+      setPortalBusy(false);
+    }
+  }
+
+  const stripeStatus = data?.stripeStatus;
+  const hostedUrl = activeProject
+    ? `${appOrigin}/p/${activeProject.slug}`
+    : "";
+  const embedSnippet = activeProject
+    ? `<script src="${appOrigin}/api/embed.js" data-project="${activeProject.slug}" data-user="user_123"></script>`
+    : "";
+
+  const curlMeterSnippet = activeProject
+    ? `curl -X POST "${appOrigin}/api/v1/meter" \\
+  -H "Content-Type: application/json" \\
+  -H "x-api-key: ${activeProject.apiKey}" \\
+  -d '{
+    "userId": "${meterUserId || "user_123"}",
+    "modelId": "${activeProject.selectedModelIds[0] || "gemini-3.1-flash-lite"}",
+    "inputTokens": 25000,
+    "outputTokens": 4000
+  }'`
+    : "";
+
+  const tsMeterSnippet = activeProject
+    ? `const res = await fetch("${appOrigin}/api/v1/meter", {
+  method: "POST",
+  headers: {
+    "Content-Type": "application/json",
+    "x-api-key": process.env.RAILKIT_API_KEY!, // ${activeProject.apiKey}
+  },
+  body: JSON.stringify({
+    userId: currentUser.id,
+    modelId: "${activeProject.selectedModelIds[0] || "gemini-3.1-flash-lite"}",
+    inputTokens: usage.promptTokens,
+    outputTokens: usage.completionTokens,
+  }),
+});
+
+if (res.status === 402) {
+  const { topupUrl } = await res.json();
+  return redirect(topupUrl); // Prompt user to buy more ${activeProject.creditUnitName}
+}`
+    : "";
+
+  const navItems: Array<{
+    id: NavTab;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }> = [
+    { id: "overview", label: "Overview", icon: LayoutDashboard },
+    { id: "valuation", label: "Token Valuation", icon: Calculator },
+    { id: "customers", label: "Customers & Metering", icon: Users },
+    { id: "embed", label: "Embed & API", icon: Code2 },
+    { id: "billing", label: "Stripe Billing", icon: CreditCard },
+  ];
+
+  const selectedCustomer =
+    projectCustomers.find((c) => c.id === selectedCustomerId) ??
+    projectCustomers[0] ??
+    null;
+
+  return (
+    <div className="flex min-h-screen bg-[#07090f] text-slate-100">
+      {/* Left Sidebar */}
+      <aside className="flex w-64 shrink-0 flex-col border-r border-slate-800/80 bg-[#090d16]">
+        {/* Brand + Stripe Status */}
+        <div className="border-b border-slate-800/80 px-4 py-4">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-indigo-500 to-violet-600 text-white shadow-sm shadow-indigo-500/30">
+              <Zap className="h-4 w-4" />
+            </div>
+            <div>
+              <div className="text-sm font-bold tracking-tight text-white">
+                RailKit
+              </div>
+              <div className="text-[11px] text-slate-400">
+                AI Token Billing OS
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-3.5 flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-950/70 px-2.5 py-1.5 text-[11px]">
+            <span
+              className={`h-2 w-2 shrink-0 rounded-full ${
+                stripeStatus?.connected ? "bg-emerald-400" : "bg-amber-400"
+              }`}
+            />
+            <span className="truncate font-mono text-slate-300">
+              {stripeStatus?.connected
+                ? `${stripeStatus.accountId} · ${
+                    stripeStatus.livemode ? "Live" : "Sandbox"
+                  }`
+                : "Stripe Disconnected"}
+            </span>
+          </div>
+        </div>
+
+        {/* Onboarded Websites Switcher */}
+        <div className="border-b border-slate-800/80 px-3 py-3">
+          <div className="mb-2 flex items-center justify-between px-1.5">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              Websites ({data?.projects.length ?? 0})
+            </span>
+            <button
+              type="button"
+              onClick={() => loadWorkspace(activeProject?.slug)}
+              className="rounded p-1 text-slate-500 hover:bg-slate-800 hover:text-slate-200"
+              title="Refresh workspace"
+            >
+              <RefreshCw className="h-3 w-3" />
+            </button>
+          </div>
+
+          <div className="space-y-1">
+            {(data?.projects ?? []).map((proj) => {
+              const isSelected = activeProject?.slug === proj.slug;
+              return (
+                <div
+                  key={proj.id}
+                  className={`group flex items-center justify-between rounded-lg px-2 py-1.5 transition ${
+                    isSelected
+                      ? "bg-indigo-500/15 text-white ring-1 ring-indigo-500/30"
+                      : "text-slate-400 hover:bg-slate-800/60 hover:text-slate-200"
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setSelectedSlug(proj.slug)}
+                    className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={proj.faviconUrl}
+                      alt=""
+                      className="h-4 w-4 shrink-0 rounded bg-slate-900"
+                    />
+                    <div className="min-w-0">
+                      <div className="truncate text-xs font-medium">
+                        {proj.name}
+                      </div>
+                      <div className="truncate text-[10px] text-slate-500">
+                        {proj.domain}
+                      </div>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteProject(proj.slug)}
+                    className="ml-1 rounded p-1 text-slate-600 opacity-0 transition hover:bg-rose-500/15 hover:text-rose-400 group-hover:opacity-100"
+                    title="Remove website"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setOnboardOpen(true)}
+            className="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-lg bg-indigo-500 px-3 py-2 text-xs font-semibold text-white transition hover:bg-indigo-400"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Onboard Website
+          </button>
+        </div>
+
+        {/* Project Navigation */}
+        {activeProject && (
+          <nav className="flex-1 space-y-1 px-3 py-3">
+            <div className="mb-2 px-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              {activeProject.name}
+            </div>
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveTab(item.id)}
+                  className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium transition ${
+                    isActive
+                      ? "bg-slate-800/90 text-white"
+                      : "text-slate-400 hover:bg-slate-800/40 hover:text-slate-200"
+                  }`}
+                >
+                  <Icon
+                    className={`h-4 w-4 ${
+                      isActive ? "text-indigo-400" : "text-slate-500"
+                    }`}
+                  />
+                  {item.label}
+                </button>
+              );
+            })}
+          </nav>
+        )}
+
+        {/* Sidebar Footer */}
+        <div className="border-t border-slate-800/80 px-4 py-3 text-[11px] text-slate-500">
+          <div>Stripe Export Guardrails: Active</div>
+          <div className="mt-0.5 text-slate-600">USD · EUR · GBP · INR PPP</div>
+        </div>
+      </aside>
+
+      {/* Main Content Area */}
+      <main className="flex-1 overflow-y-auto rk-ambient-bg">
+        {loading ? (
+          <div className="flex h-full min-h-screen items-center justify-center">
+            <div className="flex items-center gap-2.5 text-sm text-slate-400">
+              <Loader2 className="h-4 w-4 animate-spin text-indigo-400" />
+              Loading RailKit workspace...
+            </div>
+          </div>
+        ) : !activeProject ? (
+          /* Clean Empty State */
+          <div className="flex min-h-screen items-center justify-center px-6 py-12">
+            <div className="max-w-lg text-center">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-indigo-500/15 text-indigo-400 ring-1 ring-indigo-500/30">
+                <Globe className="h-6 w-6" />
+              </div>
+              <h1 className="mt-5 text-2xl font-semibold tracking-tight text-white">
+                Monetize any AI website on Stripe in 30 seconds
+              </h1>
+              <p className="mt-2.5 text-sm leading-relaxed text-slate-400">
+                Enter any live website URL to automatically value your LLM
+                tokens, provision a real Stripe Billing Meter & multi-currency
+                credit packs (USD, EUR, GBP, INR + Geo-PPP), and ship a 1-line
+                embeddable checkout widget + metered API.
+              </p>
+
+              <div className="mt-7 flex items-center justify-center">
+                <button
+                  type="button"
+                  onClick={() => setOnboardOpen(true)}
+                  className="inline-flex items-center gap-2 rounded-xl bg-indigo-500 px-5 py-3 text-sm font-semibold text-white shadow-lg shadow-indigo-500/25 transition hover:bg-indigo-400"
+                >
+                  <Plus className="h-4 w-4" />
+                  Onboard Your First Website
+                </button>
+              </div>
+
+              <div className="mt-10 grid grid-cols-3 gap-3 text-left">
+                {[
+                  {
+                    title: "Token Valuation",
+                    desc: "Real 2026 model costs mapped to target gross margin.",
+                  },
+                  {
+                    title: "CORS Metering API",
+                    desc: "Sub-5ms credit checks with HTTP 402 circuit breaker.",
+                  },
+                  {
+                    title: "1-Line Widget",
+                    desc: "Drop-in <script> & white-labeled /p/[slug] portal.",
+                  },
+                ].map((f) => (
+                  <div
+                    key={f.title}
+                    className="rounded-xl border border-slate-800/80 rk-surface p-3.5"
+                  >
+                    <div className="text-xs font-semibold text-white">
+                      {f.title}
+                    </div>
+                    <div className="mt-1 text-[11px] leading-relaxed text-slate-400">
+                      {f.desc}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        ) : (
+          /* Active Project Workspace */
+          <div className="mx-auto max-w-6xl px-6 py-7 lg:px-8">
+            {/* Project Top Header */}
+            <header className="flex flex-col gap-4 border-b border-slate-800/80 pb-6 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-center gap-3.5">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={activeProject.faviconUrl}
+                  alt={activeProject.name}
+                  className="h-10 w-10 rounded-xl border border-slate-800 bg-slate-900 p-1"
+                />
+                <div>
+                  <div className="flex items-center gap-2.5">
+                    <h1 className="text-xl font-semibold tracking-tight text-white">
+                      {activeProject.name}
+                    </h1>
+                    <a
+                      href={activeProject.websiteUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 rounded-full border border-slate-800 bg-slate-900/80 px-2.5 py-0.5 text-xs text-slate-400 hover:text-white"
+                    >
+                      {activeProject.domain}
+                      <ExternalLink className="h-3 w-3" />
+                    </a>
+                  </div>
+                  <p className="mt-0.5 text-xs text-slate-400">
+                    {activeProject.description}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <a
+                  href={activeProject.stripe.dashboardLinks.meter}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/80 px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:border-slate-700 hover:text-white"
+                >
+                  Stripe Meter
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+                <a
+                  href={`/p/${activeProject.slug}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-500 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-400"
+                >
+                  Open Hosted Checkout
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </a>
+              </div>
+            </header>
+
+            {/* ── OVERVIEW TAB ──────────────────────────────────────────── */}
+            {activeTab === "overview" && (
+              <div className="mt-6 space-y-6">
+                {/* 4 KPI Cards */}
+                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                  <div className="rounded-2xl border border-slate-800/90 rk-surface p-5">
+                    <div className="text-xs font-medium text-slate-400">
+                      Stripe Metered Revenue
+                    </div>
+                    <div className="mt-2 font-mono text-2xl font-bold text-white tabular-nums">
+                      ${kpis.meteredRevenue.toFixed(4)}
+                    </div>
+                    <div className="mt-1 text-[11px] text-slate-500">
+                      ${kpis.paidRevenue.toFixed(2)} prepaid checkout volume
+                    </div>
+                  </div>
+
+                  <div className="rounded-2xl border border-slate-800/90 rk-surface p-5">
+                    <div className="text-xs font-medium text-slate-400">
+                      LLM Provider COGS
+                    </div>
+                    <div className="mt-2 font-mono text-2xl font-bold text-white tabular-nums">
+                      ${kpis.totalCogs.toFixed(4)}
+                    </div>
+                    <div className="mt-1 text-[11px] text-slate-500">
+                      {kpis.meteredCalls} metered calls · {kpis.blockedCount}{" "}
+                      blocked (402)
+                    </div>
+                  </div>
+
+                  <div className="rounded-2xl border border-slate-800/90 rk-surface p-5">
+                    <div className="flex items-center justify-between text-xs font-medium text-slate-400">
+                      <span>Live Gross Margin</span>
+                      <span className="font-mono text-emerald-400">
+                        Target {activeProject.targetMarginPercent}%
+                      </span>
+                    </div>
+                    <div className="mt-2 font-mono text-2xl font-bold text-emerald-400 tabular-nums">
+                      {kpis.grossMarginPct.toFixed(1)}%
+                    </div>
+                    <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                      <div
+                        className="h-full rounded-full bg-emerald-400 transition-all"
+                        style={{
+                          width: `${Math.min(100, Math.max(0, kpis.grossMarginPct))}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="rounded-2xl border border-slate-800/90 rk-surface p-5">
+                    <div className="text-xs font-medium text-slate-400">
+                      Active End-Users & Credits
+                    </div>
+                    <div className="mt-2 font-mono text-2xl font-bold text-white tabular-nums">
+                      {projectCustomers.length}{" "}
+                      <span className="text-sm font-normal text-slate-400">
+                        users
+                      </span>
+                    </div>
+                    <div className="mt-1 font-mono text-[11px] text-indigo-300 tabular-nums">
+                      {kpis.totalRemainingCredits.toLocaleString()}{" "}
+                      {activeProject.creditUnitName} available
+                    </div>
+                  </div>
+                </div>
+
+                {/* Recent Metered Token Usage Table */}
+                <div className="rounded-2xl border border-slate-800/90 rk-surface">
+                  <div className="flex items-center justify-between border-b border-slate-800/80 px-5 py-4">
+                    <div className="flex items-center gap-2">
+                      <Activity className="h-4 w-4 text-indigo-400" />
+                      <h2 className="text-sm font-semibold text-white">
+                        Recent Metered Token Usage
+                      </h2>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab("customers")}
+                      className="text-xs font-medium text-indigo-400 hover:text-indigo-300"
+                    >
+                      Open API Metering Tester →
+                    </button>
+                  </div>
+
+                  {projectLogs.length === 0 ? (
+                    <div className="px-5 py-10 text-center text-xs text-slate-400">
+                      No metered API calls yet. Complete a checkout at{" "}
+                      <a
+                        href={`/p/${activeProject.slug}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-mono text-indigo-300 underline"
+                      >
+                        /p/{activeProject.slug}
+                      </a>{" "}
+                      or send a request in{" "}
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab("customers")}
+                        className="text-indigo-300 underline"
+                      >
+                        Customers & Metering
+                      </button>
+                      .
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs">
+                        <thead>
+                          <tr className="border-b border-slate-800/70 text-[11px] uppercase tracking-wider text-slate-500">
+                            <th className="px-5 py-3">User</th>
+                            <th className="px-4 py-3">Model</th>
+                            <th className="px-4 py-3 text-right">Tokens (In/Out)</th>
+                            <th className="px-4 py-3 text-right">Credits</th>
+                            <th className="px-4 py-3 text-right">COGS → Billed</th>
+                            <th className="px-4 py-3">Status</th>
+                            <th className="px-5 py-3 text-right">Latency</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-800/60">
+                          {projectLogs.slice(0, 15).map((log) => (
+                            <tr
+                              key={log.id}
+                              className="hover:bg-slate-900/40"
+                            >
+                              <td className="px-5 py-3 font-mono text-slate-200">
+                                {log.externalUserId}
+                              </td>
+                              <td className="px-4 py-3 font-mono text-slate-300">
+                                {log.modelId}
+                              </td>
+                              <td className="px-4 py-3 text-right font-mono text-slate-400 tabular-nums">
+                                {log.inputTokens.toLocaleString()} /{" "}
+                                {log.outputTokens.toLocaleString()}
+                              </td>
+                              <td className="px-4 py-3 text-right font-mono font-medium text-indigo-300 tabular-nums">
+                                {log.status === "metered"
+                                  ? `-${log.creditsDeducted.toLocaleString()}`
+                                  : "0"}
+                              </td>
+                              <td className="px-4 py-3 text-right font-mono tabular-nums">
+                                <span className="text-slate-400">
+                                  ${log.providerCostUsd.toFixed(5)}
+                                </span>{" "}
+                                <span className="text-slate-600">→</span>{" "}
+                                <span className="text-emerald-300">
+                                  ${log.billedUsd.toFixed(4)}
+                                </span>
+                              </td>
+                              <td className="px-4 py-3">
+                                {log.status === "metered" ? (
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
+                                    200 Metered
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-2 py-0.5 text-[11px] font-medium text-rose-300">
+                                    402 Blocked
+                                  </span>
+                                )}
+                              </td>
+                              <td className="px-5 py-3 text-right font-mono text-slate-400 tabular-nums">
+                                {log.latencyMs}ms
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* ── TOKEN VALUATION TAB ───────────────────────────────────── */}
+            {activeTab === "valuation" && (
+              <div className="mt-6 space-y-6">
+                {/* Margin & Model Controls */}
+                <div className="rounded-2xl border border-slate-800/90 rk-surface p-5">
+                  <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                    <div>
+                      <h2 className="text-sm font-semibold text-white">
+                        Margin & Model Configuration
+                      </h2>
+                      <p className="mt-0.5 text-xs text-slate-400">
+                        Adjust your target gross margin and active AI models.
+                        Token rates update instantly for API metering.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={savingValuation}
+                      onClick={handleSaveValuation}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-500 px-4 py-2 text-xs font-semibold text-white transition hover:bg-indigo-400 disabled:opacity-60"
+                    >
+                      {savingValuation ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Sparkles className="h-3.5 w-3.5" />
+                      )}
+                      Save Rate Card
+                    </button>
+                  </div>
+
+                  <div className="mt-5 grid gap-5 lg:grid-cols-3">
+                    <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-slate-300">
+                          Target Gross Margin
+                        </span>
+                        <span className="font-mono text-base font-bold text-indigo-300">
+                          {draftMargin}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={20}
+                        max={90}
+                        value={draftMargin}
+                        onChange={(e) => setDraftMargin(Number(e.target.value))}
+                        className="mt-3 w-full accent-indigo-500"
+                      />
+                      <div className="mt-1 flex justify-between text-[10px] text-slate-500">
+                        <span>20%</span>
+                        <span>Markup: {(1 / (1 - draftMargin / 100)).toFixed(2)}x</span>
+                        <span>90%</span>
+                      </div>
+                    </div>
+
+                    <div className="lg:col-span-2 flex flex-wrap gap-2 content-start">
+                      {AI_MODELS.map((m) => {
+                        const active = draftModels.includes(m.id);
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() =>
+                              setDraftModels((prev) =>
+                                prev.includes(m.id)
+                                  ? prev.length > 1
+                                    ? prev.filter((id) => id !== m.id)
+                                    : prev
+                                  : [...prev, m.id]
+                              )
+                            }
+                            className={`rounded-xl border px-3 py-2 text-left text-xs transition ${
+                              active
+                                ? "border-indigo-500/60 bg-indigo-500/15 text-white"
+                                : "border-slate-800 bg-slate-950/60 text-slate-400 hover:border-slate-700"
+                            }`}
+                          >
+                            <div className="font-semibold">{m.name}</div>
+                            <div className="font-mono text-[10px] text-slate-400">
+                              ${m.inputCostPer1MUsd} / ${m.outputCostPer1MUsd} per 1M
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Token Valuation Rate Card Table */}
+                <div className="rounded-2xl border border-slate-800/90 rk-surface overflow-hidden">
+                  <div className="border-b border-slate-800/80 px-5 py-4">
+                    <h2 className="text-sm font-semibold text-white">
+                      Token Valuation Rate Card (1 credit = $
+                      {activeProject.creditPriceUsd.toFixed(3)})
+                    </h2>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-800/70 text-[11px] uppercase tracking-wider text-slate-500">
+                          <th className="px-5 py-3">AI Model</th>
+                          <th className="px-4 py-3 text-right">
+                            Provider Cost / 1M (In / Out)
+                          </th>
+                          <th className="px-4 py-3 text-right">
+                            Billed Rate / 1M (In / Out)
+                          </th>
+                          <th className="px-4 py-3 text-right">
+                            Credits / 1K (In / Out)
+                          </th>
+                          <th className="px-5 py-3 text-right">Gross Margin</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-800/60">
+                        {draftModels.map((id) => {
+                          const rc = computeModelRateCard(
+                            id,
+                            draftMargin,
+                            activeProject.creditPriceUsd
+                          );
+                          return (
+                            <tr key={id} className="hover:bg-slate-900/40">
+                              <td className="px-5 py-3">
+                                <div className="font-semibold text-white">
+                                  {rc.modelName}
+                                </div>
+                                <div className="text-[11px] text-slate-500">
+                                  {rc.provider} · {rc.tier}
+                                </div>
+                              </td>
+                              <td className="px-4 py-3 text-right font-mono text-slate-400 tabular-nums">
+                                ${rc.providerInputPer1MUsd.toFixed(2)} / $
+                                {rc.providerOutputPer1MUsd.toFixed(2)}
+                              </td>
+                              <td className="px-4 py-3 text-right font-mono text-white tabular-nums">
+                                ${rc.billedPer1MInputUsd.toFixed(2)} / $
+                                {rc.billedPer1MOutputUsd.toFixed(2)}
+                              </td>
+                              <td className="px-4 py-3 text-right font-mono text-indigo-300 tabular-nums">
+                                {rc.creditsPer1KInput} / {rc.creditsPer1KOutput}
+                              </td>
+                              <td className="px-5 py-3 text-right font-mono font-semibold text-emerald-400 tabular-nums">
+                                {rc.targetMarginPercent}%
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                {/* Interactive Token Cost Calculator */}
+                <div className="rounded-2xl border border-slate-800/90 rk-surface p-5">
+                  <h2 className="text-sm font-semibold text-white">
+                    Interactive Token Cost Calculator
+                  </h2>
+                  <p className="mt-0.5 text-xs text-slate-400">
+                    Simulate any LLM call to inspect exact provider cost,
+                    credits deducted, customer price, and gross profit.
+                  </p>
+
+                  <div className="mt-5 grid gap-5 lg:grid-cols-2">
+                    <div className="space-y-4">
+                      <div>
+                        <label className="block text-xs text-slate-400">
+                          Model
+                        </label>
+                        <select
+                          value={calcModelId}
+                          onChange={(e) => setCalcModelId(e.target.value)}
+                          className="mt-1.5 w-full rounded-xl border border-slate-800 bg-slate-950/80 px-3 py-2 text-sm text-white focus:border-indigo-500 focus:outline-none"
+                        >
+                          {AI_MODELS.map((m) => (
+                            <option key={m.id} value={m.id}>
+                              {m.name} (${m.inputCostPer1MUsd}/1M in · $
+                              {m.outputCostPer1MUsd}/1M out)
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <div className="flex justify-between text-xs">
+                          <span className="text-slate-400">Input Tokens</span>
+                          <span className="font-mono text-white">
+                            {calcInputTokens.toLocaleString()}
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={500}
+                          max={250000}
+                          step={500}
+                          value={calcInputTokens}
+                          onChange={(e) =>
+                            setCalcInputTokens(Number(e.target.value))
+                          }
+                          className="mt-2 w-full accent-indigo-500"
+                        />
+                      </div>
+
+                      <div>
+                        <div className="flex justify-between text-xs">
+                          <span className="text-slate-400">Output Tokens</span>
+                          <span className="font-mono text-white">
+                            {calcOutputTokens.toLocaleString()}
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={200}
+                          max={64000}
+                          step={200}
+                          value={calcOutputTokens}
+                          onChange={(e) =>
+                            setCalcOutputTokens(Number(e.target.value))
+                          }
+                          className="mt-2 w-full accent-indigo-500"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-4">
+                        <div className="text-[11px] text-slate-400">
+                          Provider Cost (COGS)
+                        </div>
+                        <div className="mt-1.5 font-mono text-xl font-bold text-white tabular-nums">
+                          ${calcResult.providerCostUsd.toFixed(5)}
+                        </div>
+                      </div>
+                      <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-4">
+                        <div className="text-[11px] text-slate-400">
+                          Customer Billed
+                        </div>
+                        <div className="mt-1.5 font-mono text-xl font-bold text-indigo-300 tabular-nums">
+                          ${calcResult.billedUsd.toFixed(4)}
+                        </div>
+                      </div>
+                      <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-4">
+                        <div className="text-[11px] text-slate-400">
+                          {activeProject.creditUnitName} Required
+                        </div>
+                        <div className="mt-1.5 font-mono text-xl font-bold text-white tabular-nums">
+                          {calcResult.creditsRequired.toLocaleString()}
+                        </div>
+                      </div>
+                      <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4">
+                        <div className="text-[11px] text-emerald-300/80">
+                          Net Profit ({calcResult.marginPercent}%)
+                        </div>
+                        <div className="mt-1.5 font-mono text-xl font-bold text-emerald-300 tabular-nums">
+                          +${calcResult.marginUsd.toFixed(5)}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Provisioned Credit Packs Grid */}
+                <div className="grid gap-4 md:grid-cols-3">
+                  {activeProject.packs.map((pack) => {
+                    const inrPpp = Math.round(
+                      pack.priceInr *
+                        (1 - activeProject.geoPppDiscountPercent / 100)
+                    );
+                    return (
+                      <div
+                        key={pack.id}
+                        className="rounded-2xl border border-slate-800/90 rk-surface p-5"
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="text-sm font-semibold text-white">
+                            {pack.name}
+                          </span>
+                          <span className="font-mono text-xs text-indigo-300">
+                            {pack.credits.toLocaleString()}{" "}
+                            {activeProject.creditUnitName}
+                          </span>
+                        </div>
+                        <div className="mt-3 grid grid-cols-2 gap-2 font-mono text-xs text-slate-300">
+                          <div>USD: ${pack.priceUsd}</div>
+                          <div>EUR: €{pack.priceEur}</div>
+                          <div>GBP: £{pack.priceGbp}</div>
+                          <div className="text-emerald-300">
+                            INR PPP: ₹{inrPpp.toLocaleString("en-IN")}
+                          </div>
+                        </div>
+                        {pack.stripePriceId && (
+                          <div className="mt-3 border-t border-slate-800/80 pt-2.5 font-mono text-[11px] text-slate-500">
+                            {pack.stripePriceId}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* ── CUSTOMERS & METERING TAB ──────────────────────────────── */}
+            {activeTab === "customers" && (
+              <div className="mt-6 space-y-6">
+                {/* Live API Metering Tester */}
+                <div className="rounded-2xl border border-slate-800/90 rk-surface p-5">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h2 className="text-sm font-semibold text-white">
+                        Live API Metering Tester (POST /api/v1/meter)
+                      </h2>
+                      <p className="mt-0.5 text-xs text-slate-400">
+                        Executes a real authenticated request using{" "}
+                        <code className="font-mono text-indigo-300">
+                          x-api-key
+                        </code>
+                        , deducts credits, emits a Stripe Billing Meter Event,
+                        and enforces the HTTP 402 circuit breaker.
+                      </p>
+                    </div>
+                  </div>
+
+                  <form
+                    onSubmit={handleTestMeter}
+                    className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5 lg:items-end"
+                  >
+                    <div>
+                      <label className="block text-[11px] text-slate-400">
+                        User ID
+                      </label>
+                      <input
+                        type="text"
+                        value={meterUserId}
+                        onChange={(e) => setMeterUserId(e.target.value)}
+                        placeholder="user_123"
+                        className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950/80 px-3 py-2 font-mono text-xs text-white focus:border-indigo-500 focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-400">
+                        AI Model
+                      </label>
+                      <select
+                        value={meterModelId}
+                        onChange={(e) => setMeterModelId(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950/80 px-2.5 py-2 text-xs text-white focus:border-indigo-500 focus:outline-none"
+                      >
+                        {AI_MODELS.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-400">
+                        Input Tokens
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={meterInTokens}
+                        onChange={(e) =>
+                          setMeterInTokens(Number(e.target.value))
+                        }
+                        className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950/80 px-3 py-2 font-mono text-xs text-white focus:border-indigo-500 focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-400">
+                        Output Tokens
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={meterOutTokens}
+                        onChange={(e) =>
+                          setMeterOutTokens(Number(e.target.value))
+                        }
+                        className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950/80 px-3 py-2 font-mono text-xs text-white focus:border-indigo-500 focus:outline-none"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={meteringBusy}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-indigo-500 px-4 py-2 text-xs font-semibold text-white transition hover:bg-indigo-400 disabled:opacity-60"
+                    >
+                      {meteringBusy ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Play className="h-3.5 w-3.5" />
+                      )}
+                      Send Meter Event
+                    </button>
+                  </form>
+
+                  {meterResponse && (
+                    <div
+                      className={`mt-4 rounded-xl border p-4 ${
+                        meterResponse.status === 200
+                          ? "border-emerald-500/30 bg-emerald-500/10"
+                          : "border-rose-500/30 bg-rose-500/10"
+                      }`}
+                    >
+                      <div className="mb-2 flex items-center justify-between text-xs font-semibold">
+                        <span
+                          className={
+                            meterResponse.status === 200
+                              ? "text-emerald-300"
+                              : "text-rose-300"
+                          }
+                        >
+                          HTTP {meterResponse.status}{" "}
+                          {meterResponse.status === 200
+                            ? "OK — Metered to Stripe"
+                            : "Payment Required — Circuit Breaker Tripped"}
+                        </span>
+                        {meterResponse.status === 402 &&
+                          typeof meterResponse.body.topupUrl === "string" && (
+                            <a
+                              href={meterResponse.body.topupUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-indigo-300 underline"
+                            >
+                              Open Top-Up Checkout ↗
+                            </a>
+                          )}
+                      </div>
+                      <pre className="overflow-x-auto rounded-lg bg-slate-950/80 p-3 font-mono text-[11px] text-slate-200">
+                        {JSON.stringify(meterResponse.body, null, 2)}
+                      </pre>
+                    </div>
+                  )}
+                </div>
+
+                {/* Customers Table */}
+                <div className="rounded-2xl border border-slate-800/90 rk-surface overflow-hidden">
+                  <div className="flex items-center justify-between border-b border-slate-800/80 px-5 py-4">
+                    <h2 className="text-sm font-semibold text-white">
+                      End-Users ({projectCustomers.length})
+                    </h2>
+                    <a
+                      href={`/p/${activeProject.slug}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-xs font-medium text-indigo-400 hover:text-indigo-300"
+                    >
+                      Checkout New User at /p/{activeProject.slug} ↗
+                    </a>
+                  </div>
+
+                  {projectCustomers.length === 0 ? (
+                    <div className="px-5 py-10 text-center text-xs text-slate-400">
+                      No end-users have checked out yet. Open{" "}
+                      <a
+                        href={`/p/${activeProject.slug}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-mono text-indigo-300 underline"
+                      >
+                        /p/{activeProject.slug}
+                      </a>{" "}
+                      to complete a live Stripe Checkout.
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs">
+                        <thead>
+                          <tr className="border-b border-slate-800/70 text-[11px] uppercase tracking-wider text-slate-500">
+                            <th className="px-5 py-3">User / Email</th>
+                            <th className="px-4 py-3">Region</th>
+                            <th className="px-4 py-3">Credit Balance</th>
+                            <th className="px-4 py-3">License Key</th>
+                            <th className="px-5 py-3 text-right">
+                              Paid / Token Cost
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-800/60">
+                          {projectCustomers.map((c) => {
+                            const remaining = Math.max(
+                              0,
+                              c.creditsGranted - c.creditsUsed
+                            );
+                            const pct =
+                              c.creditsGranted > 0
+                                ? Math.min(
+                                    100,
+                                    (remaining / c.creditsGranted) * 100
+                                  )
+                                : 0;
+                            return (
+                              <tr key={c.id} className="hover:bg-slate-900/40">
+                                <td className="px-5 py-3">
+                                  <div className="font-mono font-medium text-white">
+                                    {c.externalUserId}
+                                  </div>
+                                  <div className="text-[11px] text-slate-400">
+                                    {c.email}
+                                  </div>
+                                </td>
+                                <td className="px-4 py-3">
+                                  <span className="rounded-md border border-slate-800 bg-slate-900 px-2 py-0.5 font-mono text-[11px] text-slate-300">
+                                    {c.region} · {c.currency.toUpperCase()}
+                                  </span>
+                                </td>
+                                <td className="px-4 py-3">
+                                  <div className="font-mono text-white tabular-nums">
+                                    {remaining.toLocaleString()} /{" "}
+                                    {c.creditsGranted.toLocaleString()}
+                                  </div>
+                                  <div className="mt-1 h-1.5 w-28 overflow-hidden rounded-full bg-slate-800">
+                                    <div
+                                      className="h-full rounded-full bg-indigo-400"
+                                      style={{ width: `${pct}%` }}
+                                    />
+                                  </div>
+                                </td>
+                                <td className="px-4 py-3">
+                                  <div className="inline-flex items-center gap-1.5 font-mono text-[11px] text-slate-300">
+                                    <KeyRound className="h-3 w-3 text-indigo-400" />
+                                    {c.licenseKey.slice(0, 16)}…
+                                  </div>
+                                </td>
+                                <td className="px-5 py-3 text-right font-mono tabular-nums">
+                                  <div className="text-emerald-300">
+                                    ${c.totalPaidUsd.toFixed(2)} paid
+                                  </div>
+                                  <div className="text-[11px] text-slate-500">
+                                    ${c.totalTokenCostUsd.toFixed(5)} COGS
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* ── EMBED & API TAB ───────────────────────────────────────── */}
+            {activeTab === "embed" && (
+              <div className="mt-6 space-y-6">
+                {/* Credentials & Hosted URL */}
+                <div className="grid gap-4 lg:grid-cols-2">
+                  <div className="rounded-2xl border border-slate-800/90 rk-surface p-5">
+                    <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                      Project API Key (Server-Side Metering)
+                    </div>
+                    <div className="mt-2.5 flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/80 px-3.5 py-2.5">
+                      <code className="truncate font-mono text-xs text-indigo-300">
+                        {activeProject.apiKey}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={() => copyText("apikey", activeProject.apiKey)}
+                        className="shrink-0 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1 text-xs text-slate-300 hover:text-white"
+                      >
+                        {copiedId === "apikey" ? (
+                          <Check className="h-3.5 w-3.5 text-emerald-400" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="rounded-2xl border border-slate-800/90 rk-surface p-5">
+                    <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                      Hosted White-Labeled Checkout Portal
+                    </div>
+                    <div className="mt-2.5 flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/80 px-3.5 py-2.5">
+                      <code className="truncate font-mono text-xs text-emerald-300">
+                        {hostedUrl}
+                      </code>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => copyText("portal", hostedUrl)}
+                          className="rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1 text-xs text-slate-300 hover:text-white"
+                        >
+                          {copiedId === "portal" ? (
+                            <Check className="h-3.5 w-3.5 text-emerald-400" />
+                          ) : (
+                            <Copy className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                        <a
+                          href={`/p/${activeProject.slug}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="rounded-lg bg-indigo-500/20 px-2.5 py-1 text-xs font-medium text-indigo-300 hover:bg-indigo-500/30"
+                        >
+                          Open ↗
+                        </a>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 1-Line Drop-In Widget */}
+                <div className="rounded-2xl border border-indigo-500/30 bg-indigo-950/20 p-5">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div>
+                      <h2 className="text-sm font-semibold text-white">
+                        1-Line Drop-In Checkout Widget (Works on ANY Website)
+                      </h2>
+                      <p className="mt-0.5 text-xs text-slate-400">
+                        Paste this single{" "}
+                        <code className="font-mono text-indigo-300">
+                          &lt;script&gt;
+                        </code>{" "}
+                        tag into {activeProject.domain} to render a live credit
+                        balance pill & Stripe checkout modal.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setWidgetMounted((v) => !v)}
+                      className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition ${
+                        widgetMounted
+                          ? "bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40"
+                          : "bg-indigo-500 text-white hover:bg-indigo-400"
+                      }`}
+                    >
+                      <Zap className="h-3.5 w-3.5" />
+                      {widgetMounted
+                        ? "Live Widget Active (Bottom-Right) — Hide"
+                        : "Test Live Widget Right Here"}
+                    </button>
+                  </div>
+
+                  <div className="mt-4 flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/90 p-3.5">
+                    <code className="overflow-x-auto font-mono text-xs text-indigo-200">
+                      {embedSnippet}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={() => copyText("embed", embedSnippet)}
+                      className="shrink-0 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-300 hover:text-white"
+                    >
+                      {copiedId === "embed" ? "Copied" : "Copy"}
+                    </button>
+                  </div>
+                </div>
+
+                {/* cURL & TypeScript Snippets */}
+                <div className="grid gap-4 lg:grid-cols-2">
+                  <div className="rounded-2xl border border-slate-800/90 rk-surface p-5">
+                    <div className="mb-3 flex items-center justify-between">
+                      <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+                        cURL — Meter Token Usage
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={() => copyText("curl", curlMeterSnippet)}
+                        className="text-xs text-indigo-400 hover:text-indigo-300"
+                      >
+                        {copiedId === "curl" ? "Copied!" : "Copy"}
+                      </button>
+                    </div>
+                    <pre className="overflow-x-auto rounded-xl border border-slate-800 bg-slate-950/80 p-3.5 font-mono text-[11px] leading-relaxed text-slate-200">
+                      {curlMeterSnippet}
+                    </pre>
+                  </div>
+
+                  <div className="rounded-2xl border border-slate-800/90 rk-surface p-5">
+                    <div className="mb-3 flex items-center justify-between">
+                      <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+                        TypeScript / Node — Gatekeeper Middleware
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={() => copyText("ts", tsMeterSnippet)}
+                        className="text-xs text-indigo-400 hover:text-indigo-300"
+                      >
+                        {copiedId === "ts" ? "Copied!" : "Copy"}
+                      </button>
+                    </div>
+                    <pre className="overflow-x-auto rounded-xl border border-slate-800 bg-slate-950/80 p-3.5 font-mono text-[11px] leading-relaxed text-slate-200">
+                      {tsMeterSnippet}
+                    </pre>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* ── STRIPE BILLING TAB ────────────────────────────────────── */}
+            {activeTab === "billing" && (
+              <div className="mt-6 space-y-6">
+                {/* Provisioned Stripe Objects */}
+                <div className="rounded-2xl border border-slate-800/90 rk-surface p-5">
+                  <h2 className="text-sm font-semibold text-white">
+                    Live Stripe Sandbox Resources
+                  </h2>
+                  <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    {[
+                      {
+                        label: "Billing Meter",
+                        value: activeProject.stripe.meterId,
+                        sub: activeProject.stripe.meterEventName,
+                        href: activeProject.stripe.dashboardLinks.meter,
+                      },
+                      {
+                        label: "Product",
+                        value: activeProject.stripe.productId,
+                        sub: `${activeProject.packs.length} pack prices + metered overage`,
+                        href: activeProject.stripe.dashboardLinks.product,
+                      },
+                      {
+                        label: "Geo-PPP Promo Code",
+                        value: activeProject.stripe.promoCode,
+                        sub: `${activeProject.geoPppDiscountPercent}% off INR · ${activeProject.stripe.couponId}`,
+                        href: activeProject.stripe.dashboardLinks.coupon,
+                      },
+                    ].map((obj) => (
+                      <a
+                        key={obj.label}
+                        href={obj.href}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="group rounded-xl border border-slate-800 bg-slate-950/70 p-4 transition hover:border-indigo-500/50"
+                      >
+                        <div className="flex items-center justify-between text-[11px] uppercase tracking-wider text-slate-400">
+                          <span>{obj.label}</span>
+                          <ExternalLink className="h-3 w-3 text-slate-500 group-hover:text-indigo-400" />
+                        </div>
+                        <div className="mt-1.5 truncate font-mono text-xs font-semibold text-white">
+                          {obj.value}
+                        </div>
+                        <div className="mt-1 truncate text-[11px] text-slate-500">
+                          {obj.sub}
+                        </div>
+                      </a>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Per-Customer Invoice Preview, Test Clock & Portal */}
+                <div className="rounded-2xl border border-slate-800/90 rk-surface p-5">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div>
+                      <h2 className="text-sm font-semibold text-white">
+                        Customer Billing Lifecycle & Test Clock
+                      </h2>
+                      <p className="mt-0.5 text-xs text-slate-400">
+                        Inspect live upcoming invoices, advance Stripe Test
+                        Clocks by 30 days to finalize metered invoices, or open
+                        the Stripe Customer Portal.
+                      </p>
+                    </div>
+                  </div>
+
+                  {projectCustomers.length === 0 ? (
+                    <div className="mt-4 rounded-xl border border-slate-800 bg-slate-950/60 p-6 text-center text-xs text-slate-400">
+                      Complete a checkout at{" "}
+                      <a
+                        href={`/p/${activeProject.slug}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-mono text-indigo-300 underline"
+                      >
+                        /p/{activeProject.slug}
+                      </a>{" "}
+                      to unlock live invoice previews & Test Clock time travel.
+                    </div>
+                  ) : (
+                    <div className="mt-4 space-y-4">
+                      <div className="flex flex-wrap items-center gap-3">
+                        <select
+                          value={selectedCustomer?.id || ""}
+                          onChange={(e) => {
+                            setSelectedCustomerId(e.target.value);
+                            setPreviewData(null);
+                          }}
+                          className="rounded-xl border border-slate-800 bg-slate-950/80 px-3 py-2 text-xs text-white focus:border-indigo-500 focus:outline-none"
+                        >
+                          {projectCustomers.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.externalUserId} ({c.email} · {c.region})
+                            </option>
+                          ))}
+                        </select>
+
+                        <button
+                          type="button"
+                          disabled={previewLoading || !selectedCustomer}
+                          onClick={() =>
+                            selectedCustomer &&
+                            handleLoadInvoicePreview(selectedCustomer.id)
+                          }
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+                        >
+                          {previewLoading ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Activity className="h-3.5 w-3.5 text-indigo-400" />
+                          )}
+                          Upcoming Invoice Preview
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={clockBusy || !selectedCustomer}
+                          onClick={() =>
+                            selectedCustomer &&
+                            handleAdvanceClock(selectedCustomer.id)
+                          }
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-500 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-400 disabled:opacity-50"
+                        >
+                          {clockBusy ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <FastForward className="h-3.5 w-3.5" />
+                          )}
+                          Advance 30 Days (Test Clock)
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={portalBusy || !selectedCustomer}
+                          onClick={() =>
+                            selectedCustomer &&
+                            handleOpenPortal(selectedCustomer.id)
+                          }
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-50"
+                        >
+                          {portalBusy ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <ExternalLink className="h-3.5 w-3.5" />
+                          )}
+                          Stripe Customer Portal
+                        </button>
+                      </div>
+
+                      {billingMessage && (
+                        <div className="rounded-xl border border-indigo-500/30 bg-indigo-500/10 px-4 py-2.5 text-xs text-indigo-200">
+                          {billingMessage}
+                        </div>
+                      )}
+
+                      {selectedCustomer?.finalizedInvoice && (
+                        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-xs">
+                          <div>
+                            <span className="font-semibold text-emerald-300">
+                              Latest Finalized Invoice:
+                            </span>{" "}
+                            <span className="font-mono text-white">
+                              {selectedCustomer.finalizedInvoice.number ||
+                                selectedCustomer.finalizedInvoice.id}
+                            </span>{" "}
+                            ·{" "}
+                            <span className="text-slate-300">
+                              {selectedCustomer.finalizedInvoice.currency}{" "}
+                              {selectedCustomer.finalizedInvoice.total.toFixed(
+                                2
+                              )}{" "}
+                              ({selectedCustomer.finalizedInvoice.status})
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-3">
+                            {selectedCustomer.finalizedInvoice
+                              .hostedInvoiceUrl && (
+                              <a
+                                href={
+                                  selectedCustomer.finalizedInvoice
+                                    .hostedInvoiceUrl
+                                }
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="font-medium text-emerald-300 underline"
+                              >
+                                Hosted Invoice ↗
+                              </a>
+                            )}
+                            <a
+                              href={
+                                selectedCustomer.finalizedInvoice.dashboardUrl
+                              }
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="font-medium text-indigo-300 underline"
+                            >
+                              Stripe Dashboard ↗
+                            </a>
+                          </div>
+                        </div>
+                      )}
+
+                      {previewData && (
+                        <div className="grid gap-4 md:grid-cols-2">
+                          <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-4">
+                            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                              Upcoming Invoice Preview
+                            </div>
+                            {previewData.invoicePreview ? (
+                              <div className="mt-2 space-y-2 text-xs">
+                                <div className="font-mono text-lg font-bold text-white">
+                                  {previewData.invoicePreview.currency}{" "}
+                                  {previewData.invoicePreview.amountDue.toFixed(
+                                    2
+                                  )}
+                                </div>
+                                {previewData.invoicePreview.lines.map(
+                                  (line, i) => (
+                                    <div
+                                      key={i}
+                                      className="flex justify-between text-slate-400"
+                                    >
+                                      <span className="truncate pr-2">
+                                        {line.description || "Metered usage"}
+                                      </span>
+                                      <span className="font-mono text-slate-200">
+                                        {line.amount.toFixed(2)}
+                                      </span>
+                                    </div>
+                                  )
+                                )}
+                              </div>
+                            ) : (
+                              <div className="mt-2 flex items-center gap-1.5 text-xs text-slate-400">
+                                <ShieldAlert className="h-3.5 w-3.5" />
+                                {previewData.previewNote ||
+                                  "No active metered subscription preview yet."}
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-4">
+                            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                              Stripe Credit Grant Balance
+                            </div>
+                            {previewData.creditBalance ? (
+                              <div className="mt-2 font-mono text-lg font-bold text-emerald-300">
+                                {previewData.creditBalance.currency}{" "}
+                                {previewData.creditBalance.availableAmount.toFixed(
+                                  2
+                                )}{" "}
+                                <span className="text-xs font-normal text-slate-400">
+                                  available
+                                </span>
+                              </div>
+                            ) : (
+                              <div className="mt-2 text-xs text-slate-400">
+                                No monetary credit grant balance returned.
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </main>
+
+      <OnboardModal
+        open={onboardOpen}
+        onClose={() => setOnboardOpen(false)}
+        onOnboarded={(project) => {
+          setOnboardOpen(false);
+          setActiveTab("overview");
+          loadWorkspace(project.slug);
+        }}
+      />
+    </div>
+  );
+}
