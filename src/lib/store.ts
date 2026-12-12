@@ -318,3 +318,43 @@ export function atomicDeductCustomerCredits(
     latencyMs,
   };
 }
+
+export function settleCustomerCredits(
+  projectId: string,
+  externalUserId: string,
+  creditsToDeduct: number,
+  providerCostUsd: number,
+  billedUsd: number
+): { customer: ProjectCustomer | null; remainingCredits: number } {
+  const store = readStore();
+  const needle = externalUserId.trim().toLowerCase();
+
+  const customer = store.customers.find(
+    (c) =>
+      c.projectId === projectId &&
+      (c.externalUserId.toLowerCase() === needle ||
+        c.email.toLowerCase() === needle ||
+        c.id === externalUserId ||
+        c.stripeCustomerId === externalUserId)
+  );
+
+  if (!customer) {
+    return { customer: null, remainingCredits: 0 };
+  }
+
+  const safeCredits = Math.max(1, Math.ceil(creditsToDeduct));
+  customer.creditsUsed += safeCredits;
+  customer.totalTokenCostUsd = Number(
+    (customer.totalTokenCostUsd + providerCostUsd).toFixed(6)
+  );
+  customer.totalBilledUsd = Number(
+    (customer.totalBilledUsd + billedUsd).toFixed(6)
+  );
+
+  writeStore(store);
+
+  return {
+    customer,
+    remainingCredits: Math.max(0, customer.creditsGranted - customer.creditsUsed),
+  };
+}

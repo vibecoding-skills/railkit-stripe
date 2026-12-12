@@ -1,0 +1,176 @@
+import {
+  callLiveGemini,
+  extractGatewayAuth,
+  gatewayJson,
+  gatewayOptions,
+  preFlightCheck,
+  settleGatewayUsage,
+} from "@/lib/gateway";
+import { getProjectByApiKey } from "@/lib/store";
+import { getAppUrl } from "@/lib/stripe";
+
+export const dynamic = "force-dynamic";
+
+export async function OPTIONS() {
+  return gatewayOptions();
+}
+
+export async function POST(req: Request) {
+  let body: Record<string, unknown>;
+  try {
+    body = (await req.json()) as Record<string, unknown>;
+  } catch {
+    return gatewayJson(
+      { error: "invalid_json", message: "Request body must be valid JSON." },
+      { status: 400 }
+    );
+  }
+
+  const bodyUserId =
+    typeof body.userId === "string"
+      ? body.userId
+      : typeof body.email === "string"
+        ? body.email
+        : undefined;
+
+  const { apiKey, externalUserId } = extractGatewayAuth(req, bodyUserId);
+
+  if (!apiKey) {
+    return gatewayJson(
+      {
+        error: "missing_api_key",
+        message:
+          "Provide x-railkit-key: rk_proj_... (or x-api-key: rk_proj_...).",
+      },
+      { status: 401 }
+    );
+  }
+
+  const project = getProjectByApiKey(apiKey);
+  if (!project) {
+    return gatewayJson(
+      {
+        error: "invalid_api_key",
+        message: "No RailKit project matches this API key.",
+      },
+      { status: 401 }
+    );
+  }
+
+  if (!externalUserId) {
+    return gatewayJson(
+      {
+        error: "missing_user_id",
+        message: "Provide x-railkit-user header or userId in JSON body.",
+      },
+      { status: 400 }
+    );
+  }
+
+  const appUrl = getAppUrl(req);
+
+  // 1. Sub-5ms pre-flight balance check (HTTP 402 Payment Required before calling AI)
+  const check = preFlightCheck(project, externalUserId, appUrl);
+  if (!check.allowed) {
+    return gatewayJson(check.body, {
+      status: 402,
+      headers: check.headers,
+    });
+  }
+
+  // 2. Resolve BYOK Gemini key from header or server GEMINI_API_KEY fallback
+  const geminiApiKey =
+    req.headers.get("x-gemini-api-key")?.trim() ||
+    process.env.GEMINI_API_KEY?.trim();
+
+  if (!geminiApiKey) {
+    return gatewayJson(
+      {
+        error: "missing_gemini_api_key",
+        message:
+          "Provide x-gemini-api-key header or configure GEMINI_API_KEY on the RailKit server.",
+      },
+      { status: 400 }
+    );
+  }
+
+  try {
+    const requestedModel =
+      typeof body.model === "string" ? body.model : undefined;
+    const prompt = typeof body.prompt === "string" ? body.prompt : undefined;
+    const mode = body.mode === "image" ? "image" : "text";
+    const hasRawContents = Array.isArray(body.contents);
+
+    // 3. Forward to live Google Gemini REST API
+    const geminiResult = await callLiveGemini({
+      apiKey: geminiApiKey,
+      model: requestedModel,
+      prompt,
+      mode,
+      rawBody: hasRawContents ? body : undefined,
+    });
+
+    // 4. Intercept real usageMetadata tokens, deduct exact credits, and emit Stripe Meter Event
+    const { telemetry, headers } = await settleGatewayUsage({
+      project,
+      customer: check.customer,
+      modelId: geminiResult.modelUsed,
+      inputTokens: geminiResult.inputTokens,
+      outputTokens: geminiResult.outputTokens,
+      latencyMs: check.latencyMs,
+      topupUrl: check.topupUrl,
+    });
+
+    const finalHeaders: Record<string, string> = {
+      ...headers,
+      ...(geminiResult.imageOutputTokens > 0
+        ? {
+            "X-RailKit-Image-Output-Tokens": String(
+              geminiResult.imageOutputTokens
+            ),
+          }
+        : {}),
+    };
+
+    return gatewayJson(
+      {
+        ok: true,
+        mode,
+        responseText: geminiResult.text,
+        imageDataUrl: geminiResult.imageDataUrl,
+        imageOutputTokens: geminiResult.imageOutputTokens,
+        modelUsed: geminiResult.modelUsed,
+        usage: {
+          inputTokens: geminiResult.inputTokens,
+          outputTokens: geminiResult.outputTokens,
+          imageOutputTokens: geminiResult.imageOutputTokens,
+          totalTokens: geminiResult.inputTokens + geminiResult.outputTokens,
+        },
+        billing: {
+          providerCostUsd: telemetry.providerCostUsd,
+          billedUsd: telemetry.billedUsd,
+          marginUsd: telemetry.marginUsd,
+          marginPercent: telemetry.marginPercent,
+          creditsDeducted: telemetry.creditsDeducted,
+          remainingCredits: telemetry.remainingCredits,
+          stripeMeterEventId: telemetry.stripeMeterEventId,
+          stripeNote: telemetry.stripeNote,
+          latencyMs: telemetry.latencyMs,
+        },
+        rawGeminiUsage: geminiResult.rawGeminiUsage,
+        headers: finalHeaders,
+      },
+      { status: 200, headers: finalHeaders }
+    );
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : "Live Gemini proxy request failed.";
+    return gatewayJson(
+      {
+        error: "upstream_gemini_error",
+        message,
+      },
+      { status: 502 }
+    );
+  }
+}

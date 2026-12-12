@@ -16,7 +16,9 @@ import {
   Loader2,
   Play,
   Plus,
+  Radio,
   RefreshCw,
+  Send,
   ShieldAlert,
   Sparkles,
   Trash2,
@@ -34,10 +36,43 @@ import OnboardModal from "./OnboardModal";
 
 type NavTab =
   | "overview"
+  | "gateway"
   | "valuation"
   | "customers"
   | "embed"
   | "billing";
+
+interface GatewayResponseState {
+  status: number;
+  ok: boolean;
+  responseText?: string;
+  modelUsed?: string;
+  usage?: {
+    inputTokens: number;
+    outputTokens: number;
+    totalTokens: number;
+  };
+  billing?: {
+    providerCostUsd: number;
+    billedUsd: number;
+    marginUsd: number;
+    marginPercent?: number;
+    creditsDeducted: number;
+    remainingCredits: number;
+    stripeMeterEventId: string | null;
+    stripeNote?: string;
+    latencyMs: number;
+  };
+  rawGeminiUsage?: Record<string, unknown> | null;
+  headers: Record<string, string>;
+  blocked?: boolean;
+  error?: string;
+  message?: string;
+  remainingCredits?: number;
+  latencyMs?: number;
+  topupUrl?: string;
+  rawBody: Record<string, unknown>;
+}
 
 interface WorkspacePayload {
   stripeStatus: StripeAccountStatus;
@@ -107,6 +142,16 @@ export default function WorkspaceShell() {
   const [portalBusy, setPortalBusy] = useState(false);
   const [billingMessage, setBillingMessage] = useState<string | null>(null);
 
+  // Live AI Gateway Console state
+  const [gwUserId, setGwUserId] = useState("demo_user_1");
+  const [gwPrompt, setGwPrompt] = useState(
+    "In 2 concise sentences, explain why AI startups need real-time token metering and prepaid credit gates."
+  );
+  const [gwBusy, setGwBusy] = useState(false);
+  const [gwGrantBusy, setGwGrantBusy] = useState<"grant" | "drain" | null>(null);
+  const [gwNotice, setGwNotice] = useState<string | null>(null);
+  const [gwResponse, setGwResponse] = useState<GatewayResponseState | null>(null);
+
   useEffect(() => {
     if (typeof window !== "undefined") {
       setAppOrigin(window.location.origin);
@@ -171,6 +216,8 @@ export default function WorkspaceShell() {
       activeProject.selectedModelIds[0] || "gemini-3.1-flash-lite"
     );
     setMeterResponse(null);
+    setGwResponse(null);
+    setGwNotice(null);
     setPreviewData(null);
     setBillingMessage(null);
   }, [activeProject]);
@@ -182,6 +229,11 @@ export default function WorkspaceShell() {
           ? prev
           : projectCustomers[0].externalUserId
       );
+      setGwUserId((prev) =>
+        projectCustomers.some((c) => c.externalUserId === prev)
+          ? prev
+          : projectCustomers[0].externalUserId
+      );
       setSelectedCustomerId((prev) =>
         projectCustomers.some((c) => c.id === prev)
           ? prev
@@ -189,6 +241,7 @@ export default function WorkspaceShell() {
       );
     } else {
       setMeterUserId("user_123");
+      setGwUserId("demo_user_1");
       setSelectedCustomerId("");
     }
   }, [projectCustomers]);
@@ -397,6 +450,131 @@ export default function WorkspaceShell() {
     }
   }
 
+  async function handleGatewayDemoGrant(action: "grant" | "drain") {
+    if (!activeProject) return;
+    const targetUser = gwUserId.trim() || "demo_user_1";
+    setGwGrantBusy(action);
+    setGwNotice(null);
+    try {
+      const res = await fetch("/api/customers/demo-grant", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          projectSlug: activeProject.slug,
+          externalUserId: targetUser,
+          action,
+          credits: 50,
+        }),
+      });
+      const payload = (await res.json()) as Record<string, unknown>;
+      if (res.ok) {
+        if (action === "grant") {
+          setGwUserId(targetUser);
+          setGwNotice(
+            `Granted +50 ${activeProject.creditUnitName} to ${targetUser} (remaining: ${Number(
+              payload.remainingCredits ?? 50
+            ).toLocaleString()}). Backed by Stripe Sandbox.`
+          );
+        } else {
+          setGwNotice(
+            `Drained ${targetUser} to 0 ${activeProject.creditUnitName}. Send a prompt now to trigger a live HTTP 402 block!`
+          );
+        }
+        await loadWorkspace(activeProject.slug);
+      } else {
+        setGwNotice(
+          typeof payload.error === "string"
+            ? payload.error
+            : "Failed to update demo user balance."
+        );
+      }
+    } finally {
+      setGwGrantBusy(null);
+    }
+  }
+
+  async function handleSendGatewayPrompt(e: React.FormEvent) {
+    e.preventDefault();
+    if (!activeProject) return;
+    setGwBusy(true);
+    setGwResponse(null);
+    setGwNotice(null);
+    try {
+      const targetUser = gwUserId.trim() || "demo_user_1";
+      const res = await fetch("/api/gateway/gemini", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-railkit-key": activeProject.apiKey,
+          "x-railkit-user": targetUser,
+        },
+        body: JSON.stringify({
+          userId: targetUser,
+          prompt: gwPrompt,
+        }),
+      });
+
+      const rawBody = (await res.json()) as Record<string, unknown>;
+      const collectedHeaders: Record<string, string> = {};
+      res.headers.forEach((value, key) => {
+        if (key.toLowerCase().startsWith("x-railkit-")) {
+          collectedHeaders[key] = value;
+        }
+      });
+
+      const bodyHeaders =
+        rawBody.headers && typeof rawBody.headers === "object"
+          ? (rawBody.headers as Record<string, string>)
+          : {};
+
+      setGwResponse({
+        status: res.status,
+        ok: res.ok,
+        responseText:
+          typeof rawBody.responseText === "string"
+            ? rawBody.responseText
+            : undefined,
+        modelUsed:
+          typeof rawBody.modelUsed === "string" ? rawBody.modelUsed : undefined,
+        usage:
+          rawBody.usage && typeof rawBody.usage === "object"
+            ? (rawBody.usage as GatewayResponseState["usage"])
+            : undefined,
+        billing:
+          rawBody.billing && typeof rawBody.billing === "object"
+            ? (rawBody.billing as GatewayResponseState["billing"])
+            : undefined,
+        rawGeminiUsage:
+          rawBody.rawGeminiUsage && typeof rawBody.rawGeminiUsage === "object"
+            ? (rawBody.rawGeminiUsage as Record<string, unknown>)
+            : null,
+        headers:
+          Object.keys(bodyHeaders).length > 0 ? bodyHeaders : collectedHeaders,
+        blocked: Boolean(rawBody.blocked),
+        error: typeof rawBody.error === "string" ? rawBody.error : undefined,
+        message:
+          typeof rawBody.message === "string" ? rawBody.message : undefined,
+        remainingCredits:
+          typeof rawBody.remainingCredits === "number"
+            ? rawBody.remainingCredits
+            : undefined,
+        latencyMs:
+          typeof rawBody.latencyMs === "number" ? rawBody.latencyMs : undefined,
+        topupUrl:
+          typeof rawBody.topupUrl === "string" ? rawBody.topupUrl : undefined,
+        rawBody,
+      });
+
+      await loadWorkspace(activeProject.slug);
+    } catch (err) {
+      setGwNotice(
+        err instanceof Error ? err.message : "Gateway request failed."
+      );
+    } finally {
+      setGwBusy(false);
+    }
+  }
+
   const stripeStatus = data?.stripeStatus;
   const hostedUrl = activeProject
     ? `${appOrigin}/p/${activeProject.slug}`
@@ -438,12 +616,53 @@ if (res.status === 402) {
 }`
     : "";
 
+  const openaiGatewaySnippet = activeProject
+    ? `import OpenAI from "openai";
+
+const openai = new OpenAI({
+  apiKey: process.env.OPENAI_API_KEY, // Your own OpenAI key (BYOK)
+  baseURL: "${appOrigin}/api/gateway/openai", // 1-line RailKit Proxy!
+  defaultHeaders: {
+    "x-railkit-key": "${activeProject.apiKey}",
+    "x-railkit-user": currentUser.id, // e.g. "${gwUserId || "demo_user_1"}"
+  },
+});
+
+// RailKit checks balance in <5ms (402 if 0), intercepts real tokens & meters to Stripe!
+const completion = await openai.chat.completions.create({
+  model: "gpt-4o-mini",
+  messages: [{ role: "user", content: "Summarize this document" }],
+});`
+    : "";
+
+  const geminiGatewaySnippet = activeProject
+    ? `const res = await fetch("${appOrigin}/api/gateway/gemini", {
+  method: "POST",
+  headers: {
+    "Content-Type": "application/json",
+    "x-railkit-key": "${activeProject.apiKey}",
+    "x-railkit-user": currentUser.id, // e.g. "${gwUserId || "demo_user_1"}"
+    "x-gemini-api-key": process.env.GEMINI_API_KEY!, // BYOK
+  },
+  body: JSON.stringify({
+    prompt: "Explain real-time token billing in 2 sentences.",
+  }),
+});
+
+if (res.status === 402) {
+  const { topupUrl } = await res.json();
+  window.location.href = topupUrl; // Instant Stripe Checkout Top-Up
+}`
+    : "";
+
   const navItems: Array<{
     id: NavTab;
     label: string;
     icon: React.ComponentType<{ className?: string }>;
+    liveDot?: boolean;
   }> = [
     { id: "overview", label: "Overview", icon: LayoutDashboard },
+    { id: "gateway", label: "Live AI Gateway", icon: Radio, liveDot: true },
     { id: "valuation", label: "Token Valuation", icon: Calculator },
     { id: "customers", label: "Customers & Metering", icon: Users },
     { id: "embed", label: "Embed & API", icon: Code2 },
@@ -587,7 +806,13 @@ if (res.status === 402) {
                       isActive ? "text-indigo-400" : "text-slate-500"
                     }`}
                   />
-                  {item.label}
+                  <span>{item.label}</span>
+                  {item.liveDot && (
+                    <span className="ml-auto relative flex h-2 w-2">
+                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                      <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -596,6 +821,15 @@ if (res.status === 402) {
 
         {/* Sidebar Footer */}
         <div className="border-t border-slate-800/80 px-4 py-3 text-[11px] text-slate-500">
+          <a
+            href="/pixelmint"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="mb-2.5 flex items-center justify-between rounded-lg border border-fuchsia-500/20 bg-fuchsia-500/10 px-2.5 py-2 text-[11px] font-medium text-fuchsia-200 transition hover:border-fuchsia-400/40 hover:bg-fuchsia-500/15 hover:text-white"
+          >
+            <span className="truncate">Open Sample Client Site (PixelMint)</span>
+            <ExternalLink className="ml-1.5 h-3 w-3 shrink-0 text-fuchsia-300" />
+          </a>
           <div>Stripe Export Guardrails: Active</div>
           <div className="mt-0.5 text-slate-600">USD · EUR · GBP · INR PPP</div>
         </div>
@@ -891,6 +1125,481 @@ if (res.status === 402) {
                           ))}
                         </tbody>
                       </table>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* ── LIVE AI GATEWAY TAB ───────────────────────────────────── */}
+            {activeTab === "gateway" && (
+              <div className="mt-6 space-y-6">
+                {/* 1-Line Drop-In baseURL Snippets */}
+                <div className="grid gap-4 lg:grid-cols-2">
+                  <div className="rounded-2xl border border-indigo-500/30 bg-indigo-950/15 p-5">
+                    <div className="mb-2.5 flex items-center justify-between gap-2">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="inline-flex h-2 w-2 rounded-full bg-emerald-400" />
+                          <h2 className="text-xs font-semibold uppercase tracking-wider text-white">
+                            OpenAI SDK — 1-Line Drop-In baseURL
+                          </h2>
+                        </div>
+                        <p className="mt-0.5 text-[11px] text-slate-400">
+                          Swap <code className="font-mono text-indigo-300">baseURL</code> to intercept real <code className="font-mono text-indigo-300">usage.prompt_tokens</code> &amp; meter to Stripe.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => copyText("gw-openai", openaiGatewaySnippet)}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-300 hover:text-white"
+                      >
+                        {copiedId === "gw-openai" ? (
+                          <>
+                            <Check className="h-3.5 w-3.5 text-emerald-400" />
+                            Copied
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3.5 w-3.5" />
+                            Copy
+                          </>
+                        )}
+                      </button>
+                    </div>
+                    <pre className="overflow-x-auto rounded-xl border border-slate-800 bg-slate-950/90 p-3.5 font-mono text-[11px] leading-relaxed text-slate-200">
+                      {openaiGatewaySnippet}
+                    </pre>
+                  </div>
+
+                  <div className="rounded-2xl border border-emerald-500/30 bg-emerald-950/15 p-5">
+                    <div className="mb-2.5 flex items-center justify-between gap-2">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="inline-flex h-2 w-2 rounded-full bg-emerald-400" />
+                          <h2 className="text-xs font-semibold uppercase tracking-wider text-white">
+                            Google Gemini — Live Billing Proxy
+                          </h2>
+                        </div>
+                        <p className="mt-0.5 text-[11px] text-slate-400">
+                          Intercepts live <code className="font-mono text-emerald-300">usageMetadata</code> tokens, deducts credits &amp; returns <code className="font-mono text-emerald-300">X-RailKit-*</code> headers.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => copyText("gw-gemini", geminiGatewaySnippet)}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-300 hover:text-white"
+                      >
+                        {copiedId === "gw-gemini" ? (
+                          <>
+                            <Check className="h-3.5 w-3.5 text-emerald-400" />
+                            Copied
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3.5 w-3.5" />
+                            Copy
+                          </>
+                        )}
+                      </button>
+                    </div>
+                    <pre className="overflow-x-auto rounded-xl border border-slate-800 bg-slate-950/90 p-3.5 font-mono text-[11px] leading-relaxed text-slate-200">
+                      {geminiGatewaySnippet}
+                    </pre>
+                  </div>
+                </div>
+
+                {/* Live Real-Time Gateway Console */}
+                <div className="rounded-2xl border border-slate-800/90 rk-surface p-5">
+                  <div className="flex flex-col gap-3 border-b border-slate-800/80 pb-4 lg:flex-row lg:items-center lg:justify-between">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="relative flex h-2.5 w-2.5">
+                          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                          <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-400" />
+                        </span>
+                        <h2 className="text-sm font-semibold text-white">
+                          Live Real-Time AI Gateway Console
+                        </h2>
+                        <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] text-emerald-300">
+                          LIVE GEMINI + STRIPE METER
+                        </span>
+                      </div>
+                      <p className="mt-1 text-xs text-slate-400">
+                        Send a real prompt through <code className="font-mono text-slate-300">/api/gateway/gemini</code> to watch &lt;5ms pre-flight checks, live Gemini token interception, dynamic margin billing, and real Stripe Meter Events.
+                      </p>
+                    </div>
+
+                    {/* 1-Click Demo Controls */}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={gwGrantBusy !== null}
+                        onClick={() => handleGatewayDemoGrant("grant")}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500/15 px-3 py-2 text-xs font-semibold text-emerald-300 ring-1 ring-emerald-500/30 transition hover:bg-emerald-500/25 disabled:opacity-50"
+                      >
+                        {gwGrantBusy === "grant" ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Plus className="h-3.5 w-3.5" />
+                        )}
+                        {projectCustomers.some((c) => c.externalUserId === gwUserId)
+                          ? "Grant +50 Credits"
+                          : "Create Test User (50 Credits)"}
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={gwGrantBusy !== null || projectCustomers.length === 0}
+                        onClick={() => handleGatewayDemoGrant("drain")}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-rose-500/15 px-3 py-2 text-xs font-semibold text-rose-300 ring-1 ring-rose-500/30 transition hover:bg-rose-500/25 disabled:opacity-50"
+                      >
+                        {gwGrantBusy === "drain" ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <ShieldAlert className="h-3.5 w-3.5" />
+                        )}
+                        Drain to 0 Credits (Test 402)
+                      </button>
+                    </div>
+                  </div>
+
+                  {gwNotice && (
+                    <div className="mt-4 rounded-xl border border-indigo-500/30 bg-indigo-500/10 px-4 py-2.5 text-xs text-indigo-200">
+                      {gwNotice}
+                    </div>
+                  )}
+
+                  <form onSubmit={handleSendGatewayPrompt} className="mt-4 space-y-4">
+                    {/* Customer Selector + Quick Prompt Chips */}
+                    <div className="grid gap-3 md:grid-cols-12">
+                      <div className="md:col-span-5">
+                        <label className="mb-1.5 block text-[11px] font-medium uppercase tracking-wider text-slate-400">
+                          End-User (x-railkit-user)
+                        </label>
+                        {projectCustomers.length > 0 ? (
+                          <select
+                            value={gwUserId}
+                            onChange={(e) => setGwUserId(e.target.value)}
+                            className="w-full rounded-xl border border-slate-800 bg-slate-950/80 px-3 py-2.5 text-xs text-white focus:border-indigo-500 focus:outline-none"
+                          >
+                            {projectCustomers.map((c) => {
+                              const rem = Math.max(0, c.creditsGranted - c.creditsUsed);
+                              return (
+                                <option key={c.id} value={c.externalUserId}>
+                                  {c.externalUserId} — {rem.toLocaleString()} {activeProject.creditUnitName} left ({c.region})
+                                </option>
+                              );
+                            })}
+                          </select>
+                        ) : (
+                          <input
+                            type="text"
+                            value={gwUserId}
+                            onChange={(e) => setGwUserId(e.target.value)}
+                            placeholder="demo_user_1"
+                            className="w-full rounded-xl border border-slate-800 bg-slate-950/80 px-3 py-2.5 font-mono text-xs text-white focus:border-indigo-500 focus:outline-none"
+                          />
+                        )}
+                      </div>
+
+                      <div className="md:col-span-7">
+                        <label className="mb-1.5 block text-[11px] font-medium uppercase tracking-wider text-slate-400">
+                          Quick Prompt Presets (Watch Dynamic Token Billing)
+                        </label>
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setGwPrompt(
+                                "In 2 concise sentences, explain why AI startups need real-time token metering and prepaid credit gates."
+                              )
+                            }
+                            className="rounded-xl border border-slate-800 bg-slate-900/80 px-3 py-2 text-xs text-slate-200 transition hover:border-indigo-500/50 hover:text-white"
+                          >
+                            ⚡ Short prompt (~40 tokens)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setGwPrompt(
+                                "Write a detailed 5-paragraph architectural guide explaining how an AI SaaS company can implement a real-time token billing proxy with sub-5ms prepaid balance checks, HTTP 402 circuit breakers, dynamic provider cost + gross margin calculation, and idempotent Stripe Billing Meter events."
+                              )
+                            }
+                            className="rounded-xl border border-slate-800 bg-slate-900/80 px-3 py-2 text-xs text-slate-200 transition hover:border-indigo-500/50 hover:text-white"
+                          >
+                            📄 Long essay (~600 tokens)
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Prompt Textarea */}
+                    <div>
+                      <label className="mb-1.5 block text-[11px] font-medium uppercase tracking-wider text-slate-400">
+                        Live Prompt (Sent to Real Google Gemini via RailKit Proxy)
+                      </label>
+                      <textarea
+                        rows={3}
+                        value={gwPrompt}
+                        onChange={(e) => setGwPrompt(e.target.value)}
+                        placeholder="Ask Gemini anything..."
+                        className="w-full rounded-xl border border-slate-800 bg-slate-950/80 px-3.5 py-2.5 text-xs leading-relaxed text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+                      />
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="text-[11px] text-slate-500">
+                        Target margin:{" "}
+                        <span className="font-mono text-indigo-300">
+                          {activeProject.targetMarginPercent}%
+                        </span>{" "}
+                        · Credit price:{" "}
+                        <span className="font-mono text-slate-300">
+                          ${activeProject.creditPriceUsd.toFixed(4)}
+                        </span>{" "}
+                        · Meter:{" "}
+                        <span className="font-mono text-slate-300">
+                          {activeProject.stripe.meterEventName}
+                        </span>
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={gwBusy || !gwPrompt.trim()}
+                        className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-indigo-500 to-violet-600 px-5 py-2.5 text-xs font-semibold text-white shadow-lg shadow-indigo-500/25 transition hover:from-indigo-400 hover:to-violet-500 disabled:opacity-60"
+                      >
+                        {gwBusy ? (
+                          <>
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            Proxying to Live Gemini &amp; Metering to Stripe...
+                          </>
+                        ) : (
+                          <>
+                            <Send className="h-3.5 w-3.5" />
+                            Send Through RailKit Proxy → Live Gemini
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </form>
+
+                  {/* Live Gateway Response Panel */}
+                  {gwResponse && (
+                    <div className="mt-6">
+                      {gwResponse.status === 402 ? (
+                        /* HTTP 402 Payment Required Circuit-Breaker Card */
+                        <div className="rounded-2xl border border-rose-500/40 bg-rose-950/25 p-5">
+                          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                            <div className="flex items-center gap-2.5">
+                              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-rose-500/20 text-rose-400">
+                                <ShieldAlert className="h-5 w-5" />
+                              </div>
+                              <div>
+                                <div className="flex items-center gap-2">
+                                  <span className="rounded-md bg-rose-500/20 px-2 py-0.5 font-mono text-xs font-bold text-rose-300">
+                                    HTTP 402 Payment Required
+                                  </span>
+                                  <span className="font-mono text-[11px] text-slate-400">
+                                    Blocked in {gwResponse.latencyMs ?? "<1"}ms (Upstream AI NOT called · $0.00 wasted)
+                                  </span>
+                                </div>
+                                <p className="mt-1 text-xs text-rose-200/90">
+                                  {gwResponse.message ||
+                                    "Insufficient credit balance. Top up via Stripe Checkout to continue."}
+                                </p>
+                              </div>
+                            </div>
+
+                            {gwResponse.topupUrl && (
+                              <a
+                                href={gwResponse.topupUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-indigo-500 px-4 py-2.5 text-xs font-semibold text-white shadow-lg shadow-indigo-500/25 transition hover:bg-indigo-400"
+                              >
+                                Top Up via Stripe Checkout
+                                <ExternalLink className="h-3.5 w-3.5" />
+                              </a>
+                            )}
+                          </div>
+
+                          <div className="mt-4 grid gap-3 lg:grid-cols-2">
+                            <div className="rounded-xl border border-rose-500/20 bg-slate-950/80 p-3.5">
+                              <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-rose-300">
+                                402 JSON Response Body
+                              </div>
+                              <pre className="overflow-x-auto font-mono text-[11px] text-rose-100">
+                                {JSON.stringify(gwResponse.rawBody, null, 2)}
+                              </pre>
+                            </div>
+                            <div className="rounded-xl border border-rose-500/20 bg-slate-950/80 p-3.5">
+                              <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                                X-RailKit-* Response Headers
+                              </div>
+                              <div className="space-y-1 font-mono text-[11px]">
+                                {Object.entries(gwResponse.headers).map(([k, v]) => (
+                                  <div key={k} className="flex justify-between gap-2">
+                                    <span className="text-slate-400">{k}:</span>
+                                    <span className="truncate text-rose-300">{v}</span>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      ) : !gwResponse.ok ? (
+                        <div className="rounded-2xl border border-amber-500/40 bg-amber-950/20 p-4 text-xs text-amber-200">
+                          <div className="font-mono font-semibold">
+                            HTTP {gwResponse.status} — {gwResponse.error || "Gateway Error"}
+                          </div>
+                          <p className="mt-1 text-amber-200/80">
+                            {gwResponse.message || JSON.stringify(gwResponse.rawBody)}
+                          </p>
+                        </div>
+                      ) : (
+                        /* HTTP 200 OK Side-by-Side Live Result Panel */
+                        <div className="grid gap-4 lg:grid-cols-2">
+                          {/* Left: Live Gemini Response + Raw usageMetadata */}
+                          <div className="flex flex-col justify-between rounded-2xl border border-slate-800 bg-slate-950/75 p-5">
+                            <div>
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-2">
+                                  <span className="rounded-md bg-emerald-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-300">
+                                    HTTP 200 OK
+                                  </span>
+                                  <span className="text-xs font-semibold text-white">
+                                    Live Google Gemini Response
+                                  </span>
+                                </div>
+                                {gwResponse.modelUsed && (
+                                  <span className="rounded-md border border-slate-800 bg-slate-900 px-2 py-0.5 font-mono text-[10px] text-indigo-300">
+                                    {gwResponse.modelUsed}
+                                  </span>
+                                )}
+                              </div>
+
+                              <div className="mt-3 max-h-64 overflow-y-auto whitespace-pre-wrap rounded-xl border border-slate-800/80 bg-slate-900/50 p-3.5 text-xs leading-relaxed text-slate-200">
+                                {gwResponse.responseText || "(Empty response)"}
+                              </div>
+                            </div>
+
+                            {/* Raw Intercepted usageMetadata */}
+                            <div className="mt-4 rounded-xl border border-slate-800 bg-slate-900/60 p-3.5">
+                              <div className="mb-2 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                                <span>Intercepted Live Gemini usageMetadata</span>
+                                <span className="font-mono text-emerald-400">
+                                  {gwResponse.usage?.totalTokens.toLocaleString() ?? 0} total tokens
+                                </span>
+                              </div>
+                              <div className="grid grid-cols-2 gap-2 font-mono text-xs">
+                                <div className="rounded-lg border border-slate-800 bg-slate-950/80 px-3 py-2">
+                                  <div className="text-[10px] text-slate-500">promptTokenCount</div>
+                                  <div className="mt-0.5 text-sm font-bold text-white tabular-nums">
+                                    {gwResponse.usage?.inputTokens.toLocaleString() ?? 0}
+                                  </div>
+                                </div>
+                                <div className="rounded-lg border border-slate-800 bg-slate-950/80 px-3 py-2">
+                                  <div className="text-[10px] text-slate-500">candidatesTokenCount</div>
+                                  <div className="mt-0.5 text-sm font-bold text-white tabular-nums">
+                                    {gwResponse.usage?.outputTokens.toLocaleString() ?? 0}
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Right: Real-Time RailKit Billing Receipt + X-RailKit-* Headers */}
+                          <div className="rounded-2xl border border-indigo-500/30 bg-indigo-950/15 p-5">
+                            <div className="flex items-center justify-between">
+                              <span className="text-xs font-semibold uppercase tracking-wider text-indigo-300">
+                                Real-Time RailKit Billing Receipt
+                              </span>
+                              <span className="font-mono text-[11px] text-emerald-300">
+                                Pre-flight: {gwResponse.billing?.latencyMs ?? 0}ms
+                              </span>
+                            </div>
+
+                            <div className="mt-3 grid grid-cols-3 gap-2.5">
+                              <div className="rounded-xl border border-slate-800 bg-slate-950/80 p-3">
+                                <div className="text-[10px] text-slate-500">Provider Cost</div>
+                                <div className="mt-1 font-mono text-sm font-bold text-slate-200 tabular-nums">
+                                  ${(gwResponse.billing?.providerCostUsd ?? 0).toFixed(6)}
+                                </div>
+                              </div>
+                              <div className="rounded-xl border border-slate-800 bg-slate-950/80 p-3">
+                                <div className="text-[10px] text-slate-500">Billed to User</div>
+                                <div className="mt-1 font-mono text-sm font-bold text-indigo-300 tabular-nums">
+                                  ${(gwResponse.billing?.billedUsd ?? 0).toFixed(6)}
+                                </div>
+                              </div>
+                              <div className="rounded-xl border border-slate-800 bg-slate-950/80 p-3">
+                                <div className="text-[10px] text-slate-500">Gross Margin</div>
+                                <div className="mt-1 font-mono text-sm font-bold text-emerald-400 tabular-nums">
+                                  +${(gwResponse.billing?.marginUsd ?? 0).toFixed(6)}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="mt-3 grid grid-cols-2 gap-2.5">
+                              <div className="rounded-xl border border-slate-800 bg-slate-950/80 p-3">
+                                <div className="text-[10px] text-slate-500">Credits Deducted</div>
+                                <div className="mt-1 font-mono text-base font-bold text-white tabular-nums">
+                                  -{gwResponse.billing?.creditsDeducted.toLocaleString() ?? 0}{" "}
+                                  <span className="text-[11px] font-normal text-slate-400">
+                                    {activeProject.creditUnitName}
+                                  </span>
+                                </div>
+                              </div>
+                              <div className="rounded-xl border border-slate-800 bg-slate-950/80 p-3">
+                                <div className="text-[10px] text-slate-500">Remaining Balance</div>
+                                <div className="mt-1 font-mono text-base font-bold text-emerald-300 tabular-nums">
+                                  {gwResponse.billing?.remainingCredits.toLocaleString() ?? 0}{" "}
+                                  <span className="text-[11px] font-normal text-slate-400">
+                                    {activeProject.creditUnitName}
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* Stripe Meter Event ID */}
+                            <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-emerald-500/25 bg-emerald-950/20 px-3.5 py-2.5">
+                              <div className="min-w-0">
+                                <div className="text-[10px] font-semibold uppercase tracking-wider text-emerald-400">
+                                  Stripe Billing Meter Event Fired
+                                </div>
+                                <div className="mt-0.5 truncate font-mono text-[11px] text-emerald-200">
+                                  {gwResponse.billing?.stripeMeterEventId || "Local ledger only"}
+                                </div>
+                              </div>
+                              <a
+                                href={activeProject.stripe.dashboardLinks.meter}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-emerald-500/15 px-2.5 py-1 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/25"
+                              >
+                                Stripe
+                                <ExternalLink className="h-3 w-3" />
+                              </a>
+                            </div>
+
+                            {/* Live X-RailKit-* HTTP Headers */}
+                            <div className="mt-3 rounded-xl border border-slate-800 bg-slate-950/85 p-3">
+                              <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                                Live X-RailKit-* HTTP Response Headers
+                              </div>
+                              <div className="max-h-36 space-y-1 overflow-y-auto font-mono text-[10px]">
+                                {Object.entries(gwResponse.headers).map(([k, v]) => (
+                                  <div key={k} className="flex justify-between gap-2">
+                                    <span className="text-slate-500">{k}:</span>
+                                    <span className="truncate text-indigo-200">{v}</span>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -1497,6 +2206,73 @@ if (res.status === 402) {
                           Open ↗
                         </a>
                       </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 1-Line AI Billing Gateway baseURL */}
+                <div className="rounded-2xl border border-emerald-500/30 bg-emerald-950/15 p-5">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="h-2 w-2 rounded-full bg-emerald-400" />
+                        <h2 className="text-sm font-semibold text-white">
+                          1-Line AI Billing Proxy (Zero-Code Token Metering)
+                        </h2>
+                      </div>
+                      <p className="mt-0.5 text-xs text-slate-400">
+                        Skip manual token counting. Point your OpenAI SDK{" "}
+                        <code className="font-mono text-emerald-300">baseURL</code> or Gemini requests at RailKit for automatic &lt;5ms HTTP 402 blocking, real token interception, and Stripe Meter Events.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab("gateway")}
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-emerald-500/20 px-3.5 py-2 text-xs font-semibold text-emerald-300 ring-1 ring-emerald-500/40 transition hover:bg-emerald-500/30"
+                    >
+                      <Radio className="h-3.5 w-3.5" />
+                      Open Live Gateway Console →
+                    </button>
+                  </div>
+
+                  <div className="mt-3.5 grid gap-3 lg:grid-cols-2">
+                    <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/90 px-3.5 py-2.5">
+                      <div className="min-w-0">
+                        <div className="text-[10px] uppercase tracking-wider text-slate-500">
+                          OpenAI SDK baseURL
+                        </div>
+                        <code className="block truncate font-mono text-xs text-emerald-300">
+                          {appOrigin}/api/gateway/openai
+                        </code>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          copyText("embed-gw-openai", `${appOrigin}/api/gateway/openai`)
+                        }
+                        className="shrink-0 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1 text-xs text-slate-300 hover:text-white"
+                      >
+                        {copiedId === "embed-gw-openai" ? "Copied" : "Copy"}
+                      </button>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/90 px-3.5 py-2.5">
+                      <div className="min-w-0">
+                        <div className="text-[10px] uppercase tracking-wider text-slate-500">
+                          Google Gemini Proxy URL
+                        </div>
+                        <code className="block truncate font-mono text-xs text-indigo-300">
+                          {appOrigin}/api/gateway/gemini
+                        </code>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          copyText("embed-gw-gemini", `${appOrigin}/api/gateway/gemini`)
+                        }
+                        className="shrink-0 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1 text-xs text-slate-300 hover:text-white"
+                      >
+                        {copiedId === "embed-gw-gemini" ? "Copied" : "Copy"}
+                      </button>
                     </div>
                   </div>
                 </div>

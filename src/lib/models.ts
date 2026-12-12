@@ -19,6 +19,15 @@ export const AI_MODELS: AIModelSpec[] = [
     tier: "fast",
   },
   {
+    id: "gemini-3.1-flash-lite-image",
+    name: "Gemini 3.1 Flash-Lite Image",
+    provider: "Google",
+    inputCostPer1MUsd: 0.25,
+    outputCostPer1MUsd: 30.0,
+    contextWindow: "1M · Image",
+    tier: "fast",
+  },
+  {
     id: "gemini-3.8-flash",
     name: "Gemini 3.8 Flash",
     provider: "Google",
@@ -61,7 +70,12 @@ export const DEFAULT_MODEL_IDS = ["gemini-3.1-flash-lite", "gpt-4o-mini", "claud
 
 export function getModelById(modelId: string): AIModelSpec {
   const found = AI_MODELS.find((m) => m.id === modelId);
-  return found ?? AI_MODELS[0];
+  if (found) return found;
+  if (modelId.toLowerCase().includes("image")) {
+    const imgModel = AI_MODELS.find((m) => m.id === "gemini-3.1-flash-lite-image");
+    if (imgModel) return imgModel;
+  }
+  return AI_MODELS[0];
 }
 
 export interface TokenValuationInput {

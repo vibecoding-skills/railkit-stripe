@@ -1,0 +1,186 @@
+import {
+  extractGatewayAuth,
+  gatewayJson,
+  gatewayOptions,
+  preFlightCheck,
+  settleGatewayUsage,
+} from "@/lib/gateway";
+import { getProjectByApiKey } from "@/lib/store";
+import { getAppUrl } from "@/lib/stripe";
+
+export const dynamic = "force-dynamic";
+
+export async function OPTIONS() {
+  return gatewayOptions();
+}
+
+export async function POST(req: Request) {
+  let body: Record<string, unknown>;
+  try {
+    body = (await req.json()) as Record<string, unknown>;
+  } catch {
+    return gatewayJson(
+      {
+        error: {
+          type: "invalid_request_error",
+          message: "Request body must be valid JSON.",
+        },
+      },
+      { status: 400 }
+    );
+  }
+
+  const bodyUserId =
+    typeof body.user === "string"
+      ? body.user
+      : typeof body.userId === "string"
+        ? body.userId
+        : undefined;
+
+  const { apiKey, externalUserId } = extractGatewayAuth(req, bodyUserId);
+
+  if (!apiKey) {
+    return gatewayJson(
+      {
+        error: {
+          type: "authentication_error",
+          code: "missing_railkit_key",
+          message:
+            "Provide x-railkit-key: rk_proj_... (or x-api-key: rk_proj_...) in defaultHeaders.",
+        },
+      },
+      { status: 401 }
+    );
+  }
+
+  const project = getProjectByApiKey(apiKey);
+  if (!project) {
+    return gatewayJson(
+      {
+        error: {
+          type: "authentication_error",
+          code: "invalid_railkit_key",
+          message: "No RailKit project matches this API key.",
+        },
+      },
+      { status: 401 }
+    );
+  }
+
+  if (!externalUserId) {
+    return gatewayJson(
+      {
+        error: {
+          type: "invalid_request_error",
+          code: "missing_railkit_user",
+          message:
+            "Provide x-railkit-user header or standard OpenAI `user` field in the request body.",
+        },
+      },
+      { status: 400 }
+    );
+  }
+
+  const appUrl = getAppUrl(req);
+
+  // 1. Sub-5ms prepaid balance check BEFORE forwarding to OpenAI
+  const check = preFlightCheck(project, externalUserId, appUrl);
+  if (!check.allowed) {
+    return gatewayJson(check.body, {
+      status: 402,
+      headers: check.headers,
+    });
+  }
+
+  // 2. Resolve caller's OpenAI Authorization header (BYOK) or server fallback
+  const incomingAuth = req.headers.get("authorization")?.trim();
+  const openaiAuthHeader =
+    incomingAuth && !incomingAuth.includes("rk_proj_")
+      ? incomingAuth
+      : process.env.OPENAI_API_KEY?.trim()
+        ? `Bearer ${process.env.OPENAI_API_KEY.trim()}`
+        : null;
+
+  if (!openaiAuthHeader) {
+    return gatewayJson(
+      {
+        error: {
+          type: "authentication_error",
+          code: "missing_openai_key",
+          message:
+            "Provide Authorization: Bearer sk-... header with your OpenAI API key.",
+        },
+      },
+      { status: 401 }
+    );
+  }
+
+  // Strip RailKit-only fields before forwarding to OpenAI
+  const forwardPayload = { ...body };
+  delete forwardPayload.userId;
+
+  try {
+    // 3. Forward directly to live OpenAI Chat Completions API
+    const upstreamRes = await fetch(
+      "https://api.openai.com/v1/chat/completions",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: openaiAuthHeader,
+        },
+        body: JSON.stringify(forwardPayload),
+      }
+    );
+
+    const openaiData = (await upstreamRes.json().catch(() => ({}))) as Record<
+      string,
+      unknown
+    >;
+
+    if (!upstreamRes.ok) {
+      return gatewayJson(openaiData, { status: upstreamRes.status });
+    }
+
+    // 4. Intercept real usage.prompt_tokens & usage.completion_tokens
+    const usageObj =
+      openaiData.usage && typeof openaiData.usage === "object"
+        ? (openaiData.usage as Record<string, unknown>)
+        : null;
+    const inputTokens = Number(usageObj?.prompt_tokens ?? 0) || 0;
+    const outputTokens = Number(usageObj?.completion_tokens ?? 0) || 0;
+    const modelUsed =
+      (typeof openaiData.model === "string" && openaiData.model) ||
+      (typeof body.model === "string" && body.model) ||
+      "gpt-4o-mini";
+
+    // 5. Deduct exact credits & fire real Stripe Billing Meter Event
+    const { headers } = await settleGatewayUsage({
+      project,
+      customer: check.customer,
+      modelId: modelUsed,
+      inputTokens,
+      outputTokens,
+      latencyMs: check.latencyMs,
+      topupUrl: check.topupUrl,
+    });
+
+    // Return exact OpenAI JSON response + X-RailKit-* telemetry headers
+    return gatewayJson(openaiData, {
+      status: 200,
+      headers,
+    });
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : "Failed to forward request to OpenAI.";
+    return gatewayJson(
+      {
+        error: {
+          type: "api_connection_error",
+          message,
+        },
+      },
+      { status: 502 }
+    );
+  }
+}
