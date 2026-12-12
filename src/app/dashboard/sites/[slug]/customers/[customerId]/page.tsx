@@ -1,0 +1,90 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { ArrowLeft, ExternalLink } from "lucide-react";
+import { CustomerBilling } from "@/components/dashboard/CustomerBilling";
+import { CopyButton } from "@/components/ui/CodeBlock";
+import { Card, CardHeader, Stat } from "@/components/ui/primitives";
+import { loadSite, num, timeAgo, usd } from "@/lib/dashboardData";
+import { modelName } from "@/lib/models";
+import { stripeDashboardUrl } from "@/lib/stripe";
+
+export default async function CustomerPage({
+  params,
+}: {
+  params: Promise<{ slug: string; customerId: string }>;
+}) {
+  const { slug, customerId } = await params;
+  const { site } = await loadSite(slug);
+  const c = site.customerList.find((x) => x.id === customerId);
+  if (!c) notFound();
+  const logs = site.logs.filter((l) => l.customerId === c.id).slice(0, 25);
+  const livemode = !!process.env.STRIPE_SECRET_KEY?.startsWith("sk_live_");
+  const isStripe = !c.stripeCustomerId.startsWith("cus_local_");
+
+  return (
+    <div className="space-y-6">
+      <Link href={`/dashboard/sites/${slug}/customers`} className="inline-flex items-center gap-1 text-[13px] text-zinc-500 hover:text-zinc-900">
+        <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" /> Customers
+      </Link>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="truncate text-lg font-semibold text-zinc-900">{c.email}</h2>
+          <div className="font-mono text-xs text-zinc-500">{c.externalUserId}</div>
+        </div>
+        {isStripe && (
+          <a
+            href={stripeDashboardUrl(`/customers/${c.stripeCustomerId}`, livemode)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 text-[13px] font-medium text-indigo-600 hover:text-indigo-500"
+          >
+            View in Stripe <ExternalLink className="h-3 w-3" aria-hidden="true" />
+          </a>
+        )}
+      </div>
+
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <Stat label="Balance" value={num(c.remaining)} hint={site.project.creditUnitName} />
+        <Stat label="Purchased" value={num(c.creditsGranted)} hint={`${usd(c.totalPaidUsd)} paid`} />
+        <Stat label="Used" value={num(c.creditsUsed)} hint={`${usd(c.totalBilledUsd)} of usage`} />
+        <Stat label="Currency" value={c.currency.toUpperCase()} hint={`Customer since ${timeAgo(c.createdAt)}`} />
+      </div>
+
+      <CustomerBilling
+        customerId={c.id}
+        hasSubscription={!!c.subscriptionId}
+        hasTestClock={!!c.testClockId}
+        testMode={!livemode}
+        invoice={c.finalizedInvoice}
+        returnPath={`/dashboard/sites/${slug}/customers/${c.id}`}
+      />
+
+      <Card>
+        <CardHeader title="License key" description="Issued with the customer's first purchase. Your app can use it to identify paying users." />
+        <div className="flex items-center justify-between gap-3 px-5 py-4">
+          <code className="truncate font-mono text-[13px] text-zinc-800">{c.licenseKey}</code>
+          <CopyButton value={c.licenseKey} />
+        </div>
+      </Card>
+
+      <Card>
+        <CardHeader title="Recent requests" />
+        {logs.length === 0 ? (
+          <p className="px-5 py-8 text-center text-sm text-zinc-500">No requests from this customer yet.</p>
+        ) : (
+          <ul className="divide-y divide-zinc-100">
+            {logs.map((l) => (
+              <li key={l.id} className="flex items-center gap-3 px-5 py-2.5 text-[13px]">
+                <span className="flex-1 text-zinc-600">{modelName(l.modelId)}</span>
+                <span className="font-mono tabular-nums text-zinc-900">
+                  {l.status === "blocked_402" ? "402" : `−${num(l.creditsDeducted)}`}
+                </span>
+                <span className="w-20 text-right text-xs text-zinc-400">{timeAgo(l.createdAt)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+    </div>
+  );
+}

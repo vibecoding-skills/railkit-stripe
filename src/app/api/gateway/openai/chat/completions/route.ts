@@ -7,6 +7,8 @@ import {
 } from "@/lib/gateway";
 import { getProjectByApiKey } from "@/lib/store";
 import { getAppUrl } from "@/lib/stripe";
+import { pingFromServer } from "@/lib/installPing";
+import { projectModelPrice, UnknownModelError } from "@/lib/models";
 
 export const dynamic = "force-dynamic";
 
@@ -54,6 +56,7 @@ export async function POST(req: Request) {
   }
 
   const project = getProjectByApiKey(apiKey);
+  if (project) pingFromServer(project);
   if (!project) {
     return gatewayJson(
       {
@@ -81,9 +84,24 @@ export async function POST(req: Request) {
     );
   }
 
+  // Refuse models this website hasn't priced before spending any tokens.
+  const requestedModel = typeof body.model === "string" ? body.model.trim() : "";
+  if (!requestedModel || !projectModelPrice(project, requestedModel)) {
+    return gatewayJson(
+      {
+        error: {
+          type: "invalid_request_error",
+          code: "model_not_priced",
+          message: new UnknownModelError(requestedModel || "(none)").message,
+        },
+      },
+      { status: 400 }
+    );
+  }
+
   const appUrl = getAppUrl(req);
 
-  // 1. Sub-5ms prepaid balance check BEFORE forwarding to OpenAI
+  // 1. Prepaid balance check BEFORE forwarding to OpenAI
   const check = preFlightCheck(project, externalUserId, appUrl);
   if (!check.allowed) {
     return gatewayJson(check.body, {
@@ -149,10 +167,9 @@ export async function POST(req: Request) {
         : null;
     const inputTokens = Number(usageObj?.prompt_tokens ?? 0) || 0;
     const outputTokens = Number(usageObj?.completion_tokens ?? 0) || 0;
-    const modelUsed =
-      (typeof openaiData.model === "string" && openaiData.model) ||
-      (typeof body.model === "string" && body.model) ||
-      "gpt-4o-mini";
+    // Bill the model the caller requested (and priced); OpenAI may answer
+    // with a dated snapshot id like "gpt-4o-mini-2024-07-18".
+    const modelUsed = requestedModel;
 
     // 5. Deduct exact credits & fire real Stripe Billing Meter Event
     const { headers } = await settleGatewayUsage({

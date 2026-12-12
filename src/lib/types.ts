@@ -1,5 +1,21 @@
 export type RegionCode = "US" | "EU" | "IN";
 
+/** Snapshot of USD exchange rates (units of each currency per 1 USD). */
+export interface FxRates {
+  base: "USD";
+  rates: { EUR: number; GBP: number; INR: number };
+  /** Reference date published by the source. */
+  date: string;
+  source: string;
+  fetchedAt: string;
+}
+
+/** What one model costs the website owner, in USD per 1M tokens. */
+export interface ModelPrice {
+  inputPer1MUsd: number;
+  outputPer1MUsd: number;
+}
+
 export interface StripeAccountStatus {
   configured: boolean;
   connected: boolean;
@@ -42,8 +58,39 @@ export interface ProjectStripeResources {
   };
 }
 
+export interface User {
+  id: string;
+  email: string;
+  name: string;
+  /** scrypt$<saltHex>$<hashHex> */
+  passwordHash: string;
+  createdAt: string;
+}
+
+/** Public view of a user (never includes the password hash). */
+export interface PublicUser {
+  id: string;
+  email: string;
+  name: string;
+}
+
+export interface ProjectInstallation {
+  /** Last time the embed widget or public API was called from the customer's site. */
+  lastSeenAt?: string;
+  lastSeenOrigin?: string;
+  /** Last time the customer's server called the metering API with the secret key. */
+  lastApiCallAt?: string;
+  /** Last time RailKit found the embed snippet on the customer's homepage. */
+  verifiedAt?: string;
+  lastCheckAt?: string;
+  lastCheckResult?: "found" | "not_found" | "unreachable";
+}
+
 export interface Project {
   id: string;
+  /** Account that owns this website. Unset for legacy/operator projects. */
+  ownerId?: string;
+  installation?: ProjectInstallation;
   slug: string;
   name: string;
   websiteUrl: string;
@@ -58,6 +105,10 @@ export interface Project {
   targetMarginPercent: number;
   selectedModelIds: string[];
   geoPppDiscountPercent: number;
+  /** Owner-set token costs per model (USD / 1M). Overrides provider list prices. */
+  modelPrices?: Record<string, ModelPrice>;
+  /** Exchange rates used when this website's Stripe prices were created. */
+  fx?: FxRates;
   packs: CreditPack[];
   stripe: ProjectStripeResources;
 }
@@ -89,6 +140,8 @@ export interface ProjectCustomer {
   subscriptionId?: string;
   creditsGranted: number;
   creditsUsed: number;
+  /** Credits removed by an admin (e.g. "Set Balance to 0"); kept separate so purchase history stays intact. */
+  creditsRevoked?: number;
   totalPaidUsd: number;
   totalTokenCostUsd: number;
   totalBilledUsd: number;
@@ -118,9 +171,12 @@ export interface UsageLog {
 }
 
 export interface RailKitStore {
+  users: User[];
   projects: Project[];
   customers: ProjectCustomer[];
   usageLogs: UsageLog[];
   processedSessions: string[];
+  /** Last successful exchange-rate snapshot (fallback if the feed is down). */
+  fxRates?: FxRates;
   updatedAt: string;
 }

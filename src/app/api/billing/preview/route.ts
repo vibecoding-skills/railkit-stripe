@@ -1,14 +1,10 @@
 import { NextResponse } from "next/server";
-import { requireAdmin } from "@/lib/adminAuth";
+import { authorizeCustomer } from "@/lib/auth";
 import { getStripe, isStripeConfigured } from "@/lib/stripe";
-import { getCustomerById, readStore } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
-  const denied = requireAdmin(req);
-  if (denied) return denied;
-
   if (!isStripeConfigured()) {
     return NextResponse.json(
       { error: "STRIPE_SECRET_KEY is not configured." },
@@ -17,19 +13,9 @@ export async function GET(req: Request) {
   }
 
   const { searchParams } = new URL(req.url);
-  const requestedId = searchParams.get("customerId");
-  const store = readStore();
-  const customer = requestedId
-    ? getCustomerById(requestedId)
-    : store.customers[0] || null;
-
-  if (!customer) {
-    return NextResponse.json({
-      customer: null,
-      invoicePreview: null,
-      creditBalance: null,
-    });
-  }
+  const auth = authorizeCustomer(req, searchParams.get("customerId"));
+  if ("error" in auth) return auth.error;
+  const customer = auth.customer;
 
   const stripe = getStripe();
 

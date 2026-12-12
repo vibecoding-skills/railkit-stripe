@@ -6,12 +6,12 @@
 }
 
 :root {
-  color-scheme: dark;
+  color-scheme: light;
 }
 
 body {
-  background-color: #07090f;
-  color: #f1f5f9;
+  background-color: #ffffff;
+  color: #18181b;
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -21,87 +21,33 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-/* Stripe-inspired subtle ambient radial glows */
-.rk-ambient-bg {
-  background-color: #07090f;
+/* Marketing hero: faint grid that fades out */
+.rk-grid-fade {
   background-image:
-    radial-gradient(ellipse 80% 50% at 15% -10%, rgba(99, 102, 241, 0.14), transparent 60%),
-    radial-gradient(ellipse 60% 45% at 85% -5%, rgba(139, 92, 246, 0.10), transparent 55%),
-    radial-gradient(ellipse 50% 40% at 50% 105%, rgba(16, 185, 129, 0.06), transparent 60%);
+    linear-gradient(to right, rgba(24, 24, 27, 0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(24, 24, 27, 0.05) 1px, transparent 1px);
+  background-size: 48px 48px;
+  mask-image: radial-gradient(ellipse 70% 60% at 50% 0%, #000 40%, transparent 100%);
 }
 
-/* Subtle dot-grid pattern for hero sections */
-.rk-hero-grid {
-  background-image: radial-gradient(rgba(148, 163, 184, 0.12) 1px, transparent 1px);
-  background-size: 24px 24px;
-}
-
-/* Elevated glass / surface card */
-.rk-surface {
-  background: linear-gradient(180deg, rgba(17, 22, 34, 0.92) 0%, rgba(12, 16, 26, 0.96) 100%);
-  box-shadow:
-    0 1px 0 0 rgba(255, 255, 255, 0.04) inset,
-    0 12px 32px -12px rgba(0, 0, 0, 0.65);
-}
-
-.rk-surface-hover {
-  transition: border-color 180ms ease, transform 180ms ease, box-shadow 180ms ease, background-color 180ms ease;
-}
-
-.rk-surface-hover:hover {
-  box-shadow:
-    0 1px 0 0 rgba(255, 255, 255, 0.07) inset,
-    0 16px 36px -14px rgba(0, 0, 0, 0.8);
-}
-
-/* Live meter pulse ring */
-@keyframes rk-pulse-ring {
-  0% {
-    transform: scale(0.95);
-    opacity: 0.75;
-  }
-  70% {
-    transform: scale(2.1);
-    opacity: 0;
-  }
-  100% {
-    transform: scale(2.1);
-    opacity: 0;
-  }
-}
-
-.rk-live-ring {
-  animation: rk-pulse-ring 2s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
-}
-
-/* Smooth entrance for new telemetry items & modals */
 @keyframes rk-fade-up {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 .rk-animate-in {
-  animation: rk-fade-up 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: rk-fade-up 220ms ease-out both;
 }
 
-/* Subtle custom scrollbars for telemetry panels */
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+@keyframes rk-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
 }
-::-webkit-scrollbar-track {
-  background: #0b0f18;
+
+.rk-pulse {
+  animation: rk-pulse 1.6s ease-in-out infinite;
 }
-::-webkit-scrollbar-thumb {
-  background: #232c3f;
-  border-radius: 9999px;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: #384664;
+
+@media (prefers-reduced-motion: reduce) {
+  .rk-animate-in, .rk-pulse { animation: none; }
 }

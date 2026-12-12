@@ -1,1314 +1,640 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  AlertTriangle,
-  Aperture,
-  Check,
-  ChevronDown,
-  ChevronUp,
-  Coins,
-  Copy,
-  CreditCard,
-  Download,
-  ExternalLink,
-  ImageIcon,
-  KeyRound,
-  Layers,
-  Loader2,
-  Lock,
-  Plus,
-  RefreshCw,
-  ShieldAlert,
-  Sparkles,
-  Terminal,
-  Wand2,
-  X,
-  Zap,
-} from "lucide-react";
-import type { Project, ProjectCustomer } from "@/lib/types";
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
+import Link from "next/link";
+import { AlertCircle, ImageOff, LogOut, RotateCcw, Sparkles, Wand2, Zap } from "lucide-react";
+import { useRailKit } from "./pixelmint/railkit";
+import {
+  Lightbox,
+  OutOfCreditsDialog,
+  SignInDialog,
+  primaryButton,
+} from "./pixelmint/Dialogs";
+import {
+  USER_STORAGE_KEY,
+  readStoredGallery,
+  readStoredUser,
+  userIdFromEmail,
+  writeStoredGallery,
+  type GalleryItem,
+  type GenerateError,
+  type GenerateSuccess,
+  type PixelMintUser,
+} from "./pixelmint/types";
 
-interface WorkspacePayload {
-  projects: Project[];
-  customers: ProjectCustomer[];
-  isAdmin?: boolean;
-  adminProtected?: boolean;
-}
-
-interface GeneratedItem {
-  id: string;
-  prompt: string;
-  imageDataUrl: string | null;
-  responseText: string;
-  modelUsed: string;
-  elapsedMs: number;
-  createdAt: string;
-  usage: {
-    inputTokens: number;
-    outputTokens: number;
-    imageOutputTokens: number;
-    totalTokens: number;
-  };
-  billing: {
-    providerCostUsd: number;
-    billedUsd: number;
-    marginUsd: number;
-    marginPercent: number;
-    creditsDeducted: number;
-    remainingCredits: number;
-    stripeMeterEventId: string | null;
-    stripeNote?: string;
-    latencyMs: number;
-  };
-  rawGeminiUsage: Record<string, unknown> | null;
-  headers: Record<string, string>;
-}
-
-interface Blocked402State {
-  message: string;
-  latencyMs: number;
-  topupUrl: string;
-  headers: Record<string, string>;
-}
-
-const PROMPT_PRESETS = [
-  {
-    label: "Bengaluru Cyberpunk Stall",
-    prompt: "Neon cyberpunk Bengaluru street food stall at night",
-  },
-  {
-    label: "Luxury Perfume Bottle",
-    prompt: "Minimalist luxury glass perfume bottle on volcanic rock",
-  },
-  {
-    label: "3D Fintech Datacenter",
-    prompt: "Isometric 3D fintech datacenter with glowing fiber cables",
-  },
+const INSPIRATION = [
+  "A neon-lit ramen stall in the rain, cinematic, 35mm film",
+  "Isometric cozy reading nook with plants and warm lamp light",
+  "Portrait of a red fox in a knitted scarf, studio lighting",
+  "Retro travel poster of a floating city above the clouds",
+  "Macro photo of a dewdrop on a fern at sunrise",
 ];
 
-export default function PixelMintClient() {
-  const [projects, setProjects] = useState<Project[]>([]);
-  const [customers, setCustomers] = useState<ProjectCustomer[]>([]);
-  const [isAdmin, setIsAdmin] = useState<boolean>(false);
-  const [loadingWorkspace, setLoadingWorkspace] = useState(true);
-  const [selectedSlug, setSelectedSlug] = useState<string>("");
-  const [userId, setUserId] = useState<string>("creator_demo_1");
-  const [connectionOpen, setConnectionOpen] = useState<boolean>(true);
+const LOADING_STEPS = ["Reading your prompt", "Composing the scene", "Painting details", "Final touches"];
 
-  const [onboardingBusy, setOnboardingBusy] = useState(false);
-  const [grantBusy, setGrantBusy] = useState<"grant" | "drain" | null>(null);
-  const [notice, setNotice] = useState<{
-    tone: "info" | "success" | "error";
-    text: string;
-  } | null>(null);
+const MAX_PROMPT = 1000;
 
-  const [prompt, setPrompt] = useState<string>(PROMPT_PRESETS[0].prompt);
-  const [generating, setGenerating] = useState(false);
-  const [gallery, setGallery] = useState<GeneratedItem[]>([]);
-  const [activeItemId, setActiveItemId] = useState<string | null>(null);
-  const [inspectOpen, setInspectOpen] = useState(false);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [blockedModal, setBlockedModal] = useState<Blocked402State | null>(
-    null
+type OutOfCredits = { topupUrl?: string; revoked: boolean } | null;
+type InlineError = { message: string; prompt: string } | null;
+
+const SHIMMER_CSS = `
+@keyframes pm-shimmer { 0% { transform: translateX(-100%); } 100% { transform: translateX(100%); } }
+@keyframes pm-progress { 0% { width: 4%; } 30% { width: 45%; } 70% { width: 78%; } 100% { width: 94%; } }
+@keyframes pm-fade-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+.pm-shimmer::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, rgba(255,255,255,0.06), transparent); animation: pm-shimmer 1.6s infinite; }
+.pm-progress { animation: pm-progress 18s cubic-bezier(.2,.7,.3,1) forwards; }
+.pm-fade-in { animation: pm-fade-in .35s ease-out both; }
+@media (prefers-reduced-motion: reduce) {
+  .pm-shimmer::after, .pm-progress, .pm-fade-in { animation: none; }
+  .pm-progress { width: 60%; }
+}
+`;
+
+function Logo() {
+  return (
+    <span className="flex items-center gap-2">
+      <span
+        aria-hidden
+        className="grid h-8 w-8 grid-cols-2 gap-0.5 rounded-lg bg-gradient-to-br from-orange-500 to-pink-500 p-1.5 shadow-lg shadow-pink-500/20"
+      >
+        <span className="rounded-[2px] bg-white/95" />
+        <span className="rounded-[2px] bg-white/40" />
+        <span className="rounded-[2px] bg-white/40" />
+        <span className="rounded-[2px] bg-white/95" />
+      </span>
+      <span className="text-[17px] font-semibold tracking-tight text-white">
+        Pixel<span className="bg-gradient-to-r from-orange-400 to-pink-400 bg-clip-text text-transparent">Mint</span>
+      </span>
+    </span>
   );
+}
 
-  const loadProjects = useCallback(async (preferredSlug?: string) => {
-    try {
-      const res = await fetch("/api/projects", { cache: "no-store" });
-      if (!res.ok) return;
-      const payload = (await res.json()) as WorkspacePayload;
-      const list = payload.projects ?? [];
-      setProjects(list);
-      setCustomers(payload.customers ?? []);
-      setIsAdmin(Boolean(payload.isAdmin));
+function UserMenu({ user, onSignOut }: { user: PixelMintUser; onSignOut: () => void }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
 
-      setSelectedSlug((prev) => {
-        if (preferredSlug && list.some((p) => p.slug === preferredSlug)) {
-          return preferredSlug;
-        }
-        if (prev && list.some((p) => p.slug === prev)) {
-          return prev;
-        }
-        const pixelmintProj = list.find(
-          (p) =>
-            p.slug.toLowerCase().includes("pixelmint") ||
-            p.name.toLowerCase().includes("pixelmint")
-        );
-        return pixelmintProj?.slug ?? list[0]?.slug ?? "";
-      });
-    } finally {
-      setLoadingWorkspace(false);
-    }
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setOpen(false);
+        buttonRef.current?.focus();
+      }
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    ref.current?.querySelector<HTMLElement>("[role=menuitem]")?.focus();
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  const initial = (user.name.trim()[0] || user.email[0] || "?").toUpperCase();
+
+  return (
+    <div ref={ref} className="relative">
+      <button
+        ref={buttonRef}
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={`Account menu for ${user.name}`}
+        onClick={() => setOpen((v) => !v)}
+        className="flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br from-zinc-700 to-zinc-800 text-sm font-semibold text-white ring-1 ring-white/10 transition hover:ring-white/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400"
+      >
+        {initial}
+      </button>
+      {open && (
+        <div
+          role="menu"
+          aria-label="Account"
+          className="absolute right-0 top-11 z-40 w-60 overflow-hidden rounded-xl border border-white/10 bg-[#18181b] shadow-2xl shadow-black/60"
+        >
+          <div className="border-b border-white/5 px-4 py-3">
+            <p className="truncate text-sm font-medium text-white">{user.name}</p>
+            <p className="truncate text-xs text-zinc-500">{user.email}</p>
+          </div>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              onSignOut();
+            }}
+            className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-sm text-zinc-300 transition hover:bg-white/5 hover:text-white focus-visible:bg-white/5 focus-visible:outline-none"
+          >
+            <LogOut className="h-4 w-4" aria-hidden />
+            Sign out
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function PendingTile({ prompt, elapsed }: { prompt: string; elapsed: number }) {
+  const step = LOADING_STEPS[Math.min(LOADING_STEPS.length - 1, Math.floor(elapsed / 4))];
+  return (
+    <li
+      aria-busy="true"
+      aria-label="Generating image"
+      className="pm-shimmer pm-fade-in relative aspect-square overflow-hidden rounded-2xl border border-white/10 bg-gradient-to-br from-zinc-900 via-zinc-900 to-orange-950/40"
+    >
+      <div
+        aria-hidden
+        className="absolute inset-0 opacity-60 [background:radial-gradient(circle_at_30%_20%,rgba(249,115,22,0.18),transparent_55%),radial-gradient(circle_at_80%_80%,rgba(236,72,153,0.16),transparent_50%)]"
+      />
+      <div className="absolute inset-x-0 bottom-0 p-4">
+        <p className="line-clamp-2 text-sm text-zinc-300">{prompt}</p>
+        <div className="mt-3 flex items-center justify-between text-xs text-zinc-500">
+          <span className="flex items-center gap-1.5">
+            <Sparkles className="h-3.5 w-3.5 animate-pulse text-orange-400" aria-hidden />
+            {step}…
+          </span>
+          <span className="tabular-nums">{elapsed}s</span>
+        </div>
+        <div className="mt-2 h-1 overflow-hidden rounded-full bg-white/5">
+          <div className="pm-progress h-full rounded-full bg-gradient-to-r from-orange-500 to-pink-500" />
+        </div>
+      </div>
+    </li>
+  );
+}
+
+export default function PixelMintClient() {
+  const [hydrated, setHydrated] = useState(false);
+  const [user, setUser] = useState<PixelMintUser | null>(null);
+  const [signInOpen, setSignInOpen] = useState(false);
+  const [signInReason, setSignInReason] = useState<string | null>(null);
+  const [pendingAfterSignIn, setPendingAfterSignIn] = useState(false);
+
+  const [prompt, setPrompt] = useState("");
+  const [generating, setGenerating] = useState<string | null>(null);
+  const [elapsed, setElapsed] = useState(0);
+  const [gallery, setGallery] = useState<GalleryItem[]>([]);
+  const [lightbox, setLightbox] = useState<GalleryItem | null>(null);
+  const [outOfCredits, setOutOfCredits] = useState<OutOfCredits>(null);
+  const [error, setError] = useState<InlineError>(null);
+  const [spent, setSpent] = useState<{ credits: number; key: number } | null>(null);
+  const [status, setStatus] = useState("");
+
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const inFlight = useRef(false);
+
+  const userId = user ? userIdFromEmail(user.email) : "";
+  const railkitUser = user ? { id: userId, email: user.email } : null;
+  const { balance, setBalance, openStore, refresh } = useRailKit(railkitUser);
+
+  // Restore account + session gallery after mount (client-only storage).
+  useEffect(() => {
+    setUser(readStoredUser());
+    setGallery(readStoredGallery());
+    setHydrated(true);
   }, []);
 
   useEffect(() => {
-    loadProjects();
-  }, [loadProjects]);
+    if (hydrated) writeStoredGallery(gallery);
+  }, [gallery, hydrated]);
 
-  const activeProject = useMemo(
-    () => projects.find((p) => p.slug === selectedSlug) ?? projects[0] ?? null,
-    [projects, selectedSlug]
+  // Elapsed timer while generating.
+  useEffect(() => {
+    if (!generating) return;
+    setElapsed(0);
+    const started = Date.now();
+    const t = window.setInterval(() => setElapsed(Math.floor((Date.now() - started) / 1000)), 500);
+    return () => window.clearInterval(t);
+  }, [generating]);
+
+  // Fade the "credits used" note.
+  useEffect(() => {
+    if (!spent) return;
+    const t = window.setTimeout(() => setSpent(null), 4500);
+    return () => window.clearTimeout(t);
+  }, [spent]);
+
+  /** Opens the credit store; waits briefly for the widget if it is still loading. */
+  const buyCredits = useCallback(
+    async (fallbackUrl?: string) => {
+      setOutOfCredits(null);
+      for (let i = 0; i < 15 && !window.RailKit; i++) {
+        await new Promise((r) => window.setTimeout(r, 200));
+      }
+      openStore(fallbackUrl);
+    },
+    [openStore]
   );
 
-  const projectCustomers = useMemo(
-    () =>
-      activeProject
-        ? customers.filter((c) => c.projectId === activeProject.id)
-        : [],
-    [customers, activeProject]
-  );
-
-  const activeCustomer = useMemo(() => {
-    const clean = userId.trim();
-    if (!clean) return null;
-    return (
-      projectCustomers.find((c) => c.externalUserId === clean) ?? null
-    );
-  }, [projectCustomers, userId]);
-
-  const remainingCredits = useMemo(() => {
-    if (!activeCustomer) return 0;
-    return Math.max(
-      0,
-      activeCustomer.creditsGranted - activeCustomer.creditsUsed
-    );
-  }, [activeCustomer]);
-
-  const activeItem = useMemo(
-    () => gallery.find((item) => item.id === activeItemId) ?? gallery[0] ?? null,
-    [gallery, activeItemId]
-  );
-
-  const checkoutUrl = activeProject
-    ? `/p/${encodeURIComponent(activeProject.slug)}?user=${encodeURIComponent(
-        userId.trim() || "creator_demo_1"
-      )}`
-    : "#";
-
-  function copyValue(id: string, value: string) {
-    navigator.clipboard.writeText(value);
-    setCopiedId(id);
-    setTimeout(() => setCopiedId(null), 1500);
-  }
-
-  async function handleAutoOnboard() {
-    setOnboardingBusy(true);
-    setNotice(null);
+  const signIn = (next: PixelMintUser) => {
     try {
-      const res = await fetch("/api/projects/onboard", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          websiteUrl: "https://pixelmint.ai",
-          name: "PixelMint Studio",
-          description:
-            "AI Image Generation Studio powered by Gemini 3.1 Flash-Lite Image & RailKit Billing.",
-          targetMarginPercent: 75,
-          selectedModelIds: [
-            "gemini-3.1-flash-lite-image",
-            "gemini-3.1-flash-lite",
-          ],
-          creditUnitName: "Pixel Credits",
-          geoPppDiscountPercent: 40,
-        }),
-      });
-      const payload = (await res.json()) as {
-        project?: Project;
-        error?: string;
-      };
-      if (!res.ok || !payload.project) {
-        setNotice({
-          tone: "error",
-          text:
-            payload.error ||
-            "Could not auto-onboard pixelmint.ai to RailKit.",
-        });
+      window.localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      /* storage unavailable: stay signed in for this visit */
+    }
+    setUser(next);
+    setSignInOpen(false);
+    setStatus(`Signed in as ${next.name}`);
+  };
+
+  const signOut = () => {
+    try {
+      window.localStorage.removeItem(USER_STORAGE_KEY);
+    } catch {
+      /* ignore */
+    }
+    setUser(null);
+    setBalance(null);
+    setOutOfCredits(null);
+    setError(null);
+    setStatus("Signed out");
+  };
+
+  const generate = useCallback(
+    async (text: string) => {
+      const p = text.trim();
+      if (!p || inFlight.current) return;
+      if (!user) {
+        setSignInReason("Sign in to start creating. It only takes a moment.");
+        setPendingAfterSignIn(true);
+        setSignInOpen(true);
         return;
       }
 
-      const newProject = payload.project;
-      await loadProjects(newProject.slug);
-      setNotice({
-        tone: "success",
-        text: `Onboarded ${newProject.name} on Stripe Sandbox (Meter: ${newProject.stripe.meterId}). Click "+500 Test Credits" to start generating!`,
-      });
-    } catch (err) {
-      setNotice({
-        tone: "error",
-        text:
-          err instanceof Error
-            ? err.message
-            : "Auto-onboard request failed.",
-      });
-    } finally {
-      setOnboardingBusy(false);
-    }
-  }
+      inFlight.current = true;
+      setGenerating(p);
+      setError(null);
+      setSpent(null);
+      setStatus("Generating your image…");
 
-  async function handleDemoGrant(action: "grant" | "drain") {
-    if (!activeProject) return;
-    const targetUser = userId.trim() || "creator_demo_1";
-    setGrantBusy(action);
-    setNotice(null);
-    try {
-      const res = await fetch("/api/customers/demo-grant", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          projectSlug: activeProject.slug,
-          externalUserId: targetUser,
-          action,
-          credits: 500,
-        }),
-      });
-      const payload = (await res.json()) as {
-        remainingCredits?: number;
-        creditGrantId?: string | null;
-        error?: string;
-      };
-      if (!res.ok) {
-        setNotice({
-          tone: "error",
-          text: payload.error || "Failed to update balance.",
+      try {
+        const res = await fetch("/api/pixelmint/generate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ userId: userIdFromEmail(user.email), prompt: p }),
         });
-        return;
-      }
-
-      setUserId(targetUser);
-      await loadProjects(activeProject.slug);
-
-      if (action === "grant") {
-        setBlockedModal(null);
-        setNotice({
-          tone: "success",
-          text: `Added +500 ${activeProject.creditUnitName} to ${targetUser} (Balance: ${Number(
-            payload.remainingCredits ?? 500
-          ).toLocaleString()})${
-            payload.creditGrantId ? ` · Stripe Grant ${payload.creditGrantId}` : ""
-          }`,
-        });
-      } else {
-        setNotice({
-          tone: "info",
-          text: `Balance for ${targetUser} set to 0 ${activeProject.creditUnitName}. Click Generate Image to trigger a live HTTP 402 gate!`,
-        });
-      }
-    } catch (err) {
-      setNotice({
-        tone: "error",
-        text:
-          err instanceof Error ? err.message : "Failed to update credits.",
-      });
-    } finally {
-      setGrantBusy(null);
-    }
-  }
-
-  async function handleGenerate(e: React.FormEvent) {
-    e.preventDefault();
-    if (!activeProject) {
-      setNotice({
-        tone: "error",
-        text: "Connect or auto-onboard a RailKit project first.",
-      });
-      return;
-    }
-    const cleanPrompt = prompt.trim();
-    if (!cleanPrompt) return;
-
-    const targetUser = userId.trim() || "creator_demo_1";
-    setGenerating(true);
-    setNotice(null);
-    const startedAt = performance.now();
-
-    try {
-      const res = await fetch("/api/pixelmint/generate", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          projectSlug: activeProject.slug,
-          userId: targetUser,
-          prompt: cleanPrompt,
-        }),
-      });
-
-      const elapsedMs = Math.round(performance.now() - startedAt);
-      const data = (await res.json()) as Record<string, unknown>;
-
-      const respHeaders: Record<string, string> = {};
-      res.headers.forEach((value, key) => {
-        if (key.toLowerCase().startsWith("x-railkit-")) {
-          respHeaders[key] = value;
+        let data: GenerateSuccess | GenerateError | null = null;
+        try {
+          data = (await res.json()) as GenerateSuccess | GenerateError;
+        } catch {
+          data = null;
         }
-      });
-      const bodyHeaders =
-        data.headers && typeof data.headers === "object"
-          ? (data.headers as Record<string, string>)
-          : {};
-      const mergedHeaders =
-        Object.keys(bodyHeaders).length > 0 ? bodyHeaders : respHeaders;
 
-      if (res.status === 402) {
-        setBlockedModal({
-          message:
-            typeof data.message === "string"
-              ? data.message
-              : "Insufficient credits. Top up via Stripe Checkout to continue.",
-          latencyMs:
-            typeof data.latencyMs === "number" ? data.latencyMs : 1.2,
-          topupUrl:
-            typeof data.topupUrl === "string" ? data.topupUrl : checkoutUrl,
-          headers: mergedHeaders,
-        });
-        await loadProjects(activeProject.slug);
-        return;
+        if (res.ok && data && "ok" in data && data.ok) {
+          const item: GalleryItem = {
+            id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+            prompt: p,
+            imageDataUrl: data.imageDataUrl,
+            caption: data.caption,
+            createdAt: Date.now(),
+          };
+          setGallery((g) => [item, ...g]);
+          setBalance(data.remainingCredits);
+          setSpent({ credits: data.creditsUsed, key: Date.now() });
+          setStatus(
+            `Image ready. ${data.creditsUsed.toLocaleString()} credits used, ${data.remainingCredits.toLocaleString()} remaining.`
+          );
+          void refresh();
+          return;
+        }
+
+        const err = (data ?? {}) as GenerateError;
+        if (res.status === 402) {
+          setBalance(0);
+          setOutOfCredits({ topupUrl: err.topupUrl, revoked: err.error === "customer_revoked" });
+          setStatus("You're out of credits.");
+          return;
+        }
+
+        // Server messages can reference infrastructure details, so show
+        // product-level copy instead.
+        const message =
+          err.error === "missing_prompt"
+            ? "Please describe the image you want to create."
+            : res.status === 429
+              ? "You're creating fast! Give it a moment and try again."
+              : res.status >= 500
+                ? "Our image engine hit a snag. Please try again."
+                : "We couldn't create that image right now. Please try again.";
+        setError({ message, prompt: p });
+        setStatus(`Generation failed: ${message}`);
+      } catch {
+        const message = "We couldn't reach PixelMint. Check your connection and try again.";
+        setError({ message, prompt: p });
+        setStatus(message);
+      } finally {
+        inFlight.current = false;
+        setGenerating(null);
       }
+    },
+    [user, refresh, setBalance]
+  );
 
-      if (!res.ok) {
-        setNotice({
-          tone: "error",
-          text:
-            typeof data.message === "string"
-              ? data.message
-              : typeof data.error === "string"
-                ? data.error
-                : `Gateway returned HTTP ${res.status}`,
-        });
-        return;
-      }
-
-      const usageObj = (data.usage ?? {}) as {
-        inputTokens?: number;
-        outputTokens?: number;
-        imageOutputTokens?: number;
-        totalTokens?: number;
-      };
-      const billingObj = (data.billing ?? {}) as {
-        providerCostUsd?: number;
-        billedUsd?: number;
-        marginUsd?: number;
-        marginPercent?: number;
-        creditsDeducted?: number;
-        remainingCredits?: number;
-        stripeMeterEventId?: string | null;
-        stripeNote?: string;
-        latencyMs?: number;
-      };
-
-      const item: GeneratedItem = {
-        id: `gen_${Date.now()}`,
-        prompt: cleanPrompt,
-        imageDataUrl:
-          typeof data.imageDataUrl === "string" ? data.imageDataUrl : null,
-        responseText:
-          typeof data.responseText === "string" ? data.responseText : "",
-        modelUsed:
-          typeof data.modelUsed === "string"
-            ? data.modelUsed
-            : "gemini-3.1-flash-lite-image",
-        elapsedMs,
-        createdAt: new Date().toLocaleTimeString(),
-        usage: {
-          inputTokens: Number(usageObj.inputTokens ?? 0),
-          outputTokens: Number(usageObj.outputTokens ?? 0),
-          imageOutputTokens: Number(
-            data.imageOutputTokens ?? usageObj.imageOutputTokens ?? 0
-          ),
-          totalTokens: Number(usageObj.totalTokens ?? 0),
-        },
-        billing: {
-          providerCostUsd: Number(billingObj.providerCostUsd ?? 0),
-          billedUsd: Number(billingObj.billedUsd ?? 0),
-          marginUsd: Number(billingObj.marginUsd ?? 0),
-          marginPercent: Number(billingObj.marginPercent ?? 75),
-          creditsDeducted: Number(billingObj.creditsDeducted ?? 0),
-          remainingCredits: Number(billingObj.remainingCredits ?? 0),
-          stripeMeterEventId: billingObj.stripeMeterEventId ?? null,
-          stripeNote: billingObj.stripeNote,
-          latencyMs: Number(billingObj.latencyMs ?? 1.0),
-        },
-        rawGeminiUsage:
-          data.rawGeminiUsage && typeof data.rawGeminiUsage === "object"
-            ? (data.rawGeminiUsage as Record<string, unknown>)
-            : null,
-        headers: mergedHeaders,
-      };
-
-      setGallery((prev) => [item, ...prev]);
-      setActiveItemId(item.id);
-      await loadProjects(activeProject.slug);
-    } catch (err) {
-      setNotice({
-        tone: "error",
-        text:
-          err instanceof Error ? err.message : "Image generation failed.",
-      });
-    } finally {
-      setGenerating(false);
+  // Resume the generation that triggered sign-in.
+  useEffect(() => {
+    if (user && pendingAfterSignIn) {
+      setPendingAfterSignIn(false);
+      void generate(prompt);
     }
-  }
+  }, [user, pendingAfterSignIn, generate, prompt]);
 
-  function handleDownloadImage(item: GeneratedItem) {
-    if (!item.imageDataUrl) return;
-    const isJpeg =
-      item.imageDataUrl.startsWith("data:image/jpeg") ||
-      item.imageDataUrl.startsWith("data:image/jpg");
-    const ext = isJpeg ? "jpg" : "png";
-    const link = document.createElement("a");
-    link.href = item.imageDataUrl;
-    link.download = `pixelmint-${item.id}.${ext}`;
-    link.click();
-  }
+  const onSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    void generate(prompt);
+  };
+
+  const onPromptKey = (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+      e.preventDefault();
+      void generate(prompt);
+    }
+  };
+
+  const applyIdea = (text: string) => {
+    setPrompt(text);
+    textareaRef.current?.focus();
+  };
+
+  const hasWork = gallery.length > 0 || !!generating;
+  const firstRun = gallery.length === 0;
 
   return (
-    <div
-      className="min-h-screen text-stone-100 selection:bg-fuchsia-500/30 selection:text-fuchsia-100"
-      style={{
-        backgroundColor: "#0a070f",
-        backgroundImage:
-          "radial-gradient(ellipse 75% 45% at 15% -10%, rgba(217, 70, 239, 0.16), transparent 60%), radial-gradient(ellipse 60% 45% at 88% -5%, rgba(245, 158, 11, 0.12), transparent 55%), radial-gradient(ellipse 50% 40% at 50% 105%, rgba(244, 63, 94, 0.08), transparent 60%)",
-      }}
-    >
-      {/* Top Studio Navbar */}
-      <header className="sticky top-0 z-30 border-b border-fuchsia-500/15 bg-[#0c0813]/85 backdrop-blur-xl">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          {/* Brand */}
-          <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-fuchsia-500 via-rose-500 to-amber-400 text-white shadow-lg shadow-fuchsia-500/30">
-              <Aperture className="h-5 w-5" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-base font-bold tracking-tight text-white">
-                  PixelMint Studio
-                </span>
-                <span className="hidden items-center gap-1.5 rounded-full border border-emerald-400/25 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300 sm:inline-flex">
-                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                  Powered by RailKit Billing
-                </span>
-              </div>
-              <p className="text-[11px] text-stone-400">
-                Live AI Visual Studio · Gemini 3.1 Flash-Lite Image
-              </p>
-            </div>
-          </div>
+    <div className="relative min-h-screen bg-[#0b0b0c] font-sans text-zinc-100 antialiased selection:bg-orange-500/30 selection:text-white">
+      <style>{SHIMMER_CSS}</style>
 
-          {/* Right Credit Balance & Buy CTA */}
-          <div className="flex items-center gap-2.5">
-            <div
-              className={`flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-semibold tabular-nums transition ${
-                remainingCredits > 0
-                  ? "border-amber-400/30 bg-amber-500/10 text-amber-200"
-                  : "border-rose-500/40 bg-rose-500/15 text-rose-200"
-              }`}
-            >
-              <Coins
-                className={`h-3.5 w-3.5 ${
-                  remainingCredits > 0 ? "text-amber-400" : "text-rose-400"
-                }`}
-              />
-              <span>{remainingCredits.toLocaleString()}</span>
-              <span className="text-[11px] font-normal text-stone-300">
-                {activeProject?.creditUnitName ?? "Credits"}
-              </span>
-            </div>
+      {/* Ambient backdrop */}
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-x-0 top-0 h-[520px] [background:radial-gradient(ellipse_60%_60%_at_50%_-10%,rgba(249,115,22,0.16),transparent_70%),radial-gradient(ellipse_40%_40%_at_85%_10%,rgba(236,72,153,0.10),transparent_70%)]"
+      />
 
-            {activeProject ? (
-              <a
-                href={checkoutUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-fuchsia-500 via-rose-500 to-amber-500 px-4 py-1.5 text-xs font-semibold text-white shadow-md shadow-fuchsia-500/25 transition hover:brightness-110"
-              >
-                <CreditCard className="h-3.5 w-3.5" />
-                Buy Credits (Stripe)
-                <ExternalLink className="h-3 w-3 opacity-80" />
-              </a>
-            ) : (
+      <a
+        href="#pm-prompt"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-lg focus:bg-white focus:px-3 focus:py-2 focus:text-sm focus:text-black"
+      >
+        Skip to prompt
+      </a>
+
+      <header className="sticky top-0 z-30 border-b border-white/5 bg-[#0b0b0c]/80 backdrop-blur-md">
+        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
+          <Link href="/pixelmint" aria-label="PixelMint home" className="rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400">
+            <Logo />
+          </Link>
+
+          <div className="flex items-center gap-2 sm:gap-3">
+            {hydrated && user && (
+              <>
+                <div
+                  className="hidden items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-3 py-1.5 text-sm min-[420px]:flex"
+                  aria-label="Credit balance"
+                >
+                  <Zap className="h-3.5 w-3.5 text-orange-400" aria-hidden />
+                  <span className="tabular-nums font-medium text-white">
+                    {balance === null ? "—" : balance.toLocaleString()}
+                  </span>
+                  <span className="text-zinc-500">credits</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void buyCredits()}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-white px-3.5 py-1.5 text-sm font-semibold text-black transition hover:bg-zinc-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0b0b0c]"
+                >
+                  <span className="min-[420px]:hidden tabular-nums">
+                    {balance === null ? "" : `${balance.toLocaleString()} · `}
+                  </span>
+                  Buy credits
+                </button>
+                <UserMenu user={user} onSignOut={signOut} />
+              </>
+            )}
+            {hydrated && !user && (
               <button
                 type="button"
-                onClick={handleAutoOnboard}
-                disabled={onboardingBusy}
-                className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-fuchsia-500 to-amber-500 px-4 py-1.5 text-xs font-semibold text-white shadow-md shadow-fuchsia-500/25 transition hover:brightness-110 disabled:opacity-60"
+                onClick={() => {
+                  setSignInReason(null);
+                  setPendingAfterSignIn(false);
+                  setSignInOpen(true);
+                }}
+                className="rounded-full bg-white px-4 py-1.5 text-sm font-semibold text-black transition hover:bg-zinc-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0b0b0c]"
               >
-                {onboardingBusy ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Sparkles className="h-3.5 w-3.5" />
-                )}
-                Connect RailKit
+                Sign in
               </button>
             )}
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
-        {/* Collapsible RailKit Connection Bar */}
-        <section className="mb-6 overflow-hidden rounded-2xl border border-stone-800/90 bg-[#120d1b]/90 shadow-xl shadow-black/40">
-          <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
-            <div className="flex flex-wrap items-center gap-2.5 text-xs">
-              <span className="inline-flex items-center gap-1.5 rounded-md bg-fuchsia-500/15 px-2 py-0.5 font-semibold text-fuchsia-300 ring-1 ring-fuchsia-500/30">
-                <Zap className="h-3 w-3" />
-                RailKit Proxy
-              </span>
-              {loadingWorkspace ? (
-                <span className="inline-flex items-center gap-1.5 text-stone-400">
-                  <Loader2 className="h-3 w-3 animate-spin" />
-                  Loading connected projects...
+      <main className="relative mx-auto max-w-6xl px-4 pb-24 sm:px-6">
+        {/* Hero + composer */}
+        <section className={`mx-auto max-w-3xl text-center ${hasWork ? "pt-10" : "pt-16 sm:pt-24"}`}>
+          {!hasWork && (
+            <>
+              <p className="mx-auto inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.03] px-3 py-1 text-xs font-medium text-zinc-400">
+                <Sparkles className="h-3.5 w-3.5 text-orange-400" aria-hidden />
+                AI image studio
+              </p>
+              <h1 className="mt-5 text-4xl font-semibold tracking-tight text-white sm:text-6xl">
+                Imagine it.{" "}
+                <span className="bg-gradient-to-r from-orange-400 via-rose-400 to-pink-400 bg-clip-text text-transparent">
+                  Mint it.
                 </span>
-              ) : activeProject ? (
-                <>
-                  <span className="font-medium text-stone-200">
-                    {activeProject.name}
-                  </span>
-                  <span className="text-stone-600">·</span>
-                  <span className="inline-flex items-center gap-1 rounded bg-stone-900/90 px-2 py-0.5 font-mono text-[11px] text-stone-300 ring-1 ring-stone-800">
-                    <KeyRound className="h-3 w-3 text-amber-400" />
-                    {activeProject.apiKeyMasked || "rk_proj_••••"}{" "}
-                    <span className="font-sans text-[10px] text-stone-500">
-                      (held server-side)
-                    </span>
-                  </span>
-                  <span className="text-stone-600">·</span>
-                  <span className="font-mono text-[11px] text-stone-400">
-                    user:{" "}
-                    <strong className="text-stone-200">
-                      {userId.trim() || "creator_demo_1"}
-                    </strong>
-                  </span>
-                </>
-              ) : (
-                <span className="text-amber-300">
-                  No RailKit project connected yet
-                </span>
-              )}
-            </div>
-
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => loadProjects(activeProject?.slug)}
-                className="rounded-lg p-1.5 text-stone-400 transition hover:bg-stone-800 hover:text-white"
-                title="Refresh projects & balances"
-              >
-                <RefreshCw className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setConnectionOpen((v) => !v)}
-                className="inline-flex items-center gap-1 rounded-lg border border-stone-800 bg-stone-900/70 px-2.5 py-1 text-[11px] font-medium text-stone-300 transition hover:border-stone-700 hover:text-white"
-              >
-                {connectionOpen ? "Hide Demo Controls" : "Connection & Demo Controls"}
-                {connectionOpen ? (
-                  <ChevronUp className="h-3.5 w-3.5" />
-                ) : (
-                  <ChevronDown className="h-3.5 w-3.5" />
-                )}
-              </button>
-            </div>
-          </div>
-
-          {connectionOpen && (
-            <div className="border-t border-stone-800/80 bg-[#0e0a16]/90 px-4 py-3.5">
-              <div className="grid gap-3 lg:grid-cols-12">
-                {/* Project Selector + Auto-Onboard */}
-                <div className="flex flex-col gap-1.5 lg:col-span-5">
-                  <label className="text-[11px] font-semibold uppercase tracking-wider text-stone-400">
-                    Connected RailKit Project
-                  </label>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <select
-                      value={selectedSlug}
-                      onChange={(e) => setSelectedSlug(e.target.value)}
-                      disabled={projects.length === 0}
-                      className="min-w-[180px] flex-1 rounded-lg border border-stone-800 bg-stone-950/90 px-3 py-2 text-xs text-stone-100 outline-none focus:border-fuchsia-500/60"
-                    >
-                      {projects.length === 0 ? (
-                        <option value="">No onboarded projects</option>
-                      ) : (
-                        projects.map((p) => (
-                          <option key={p.id} value={p.slug}>
-                            {p.name} ({p.domain}) · {p.targetMarginPercent}% margin
-                          </option>
-                        ))
-                      )}
-                    </select>
-                    <button
-                      type="button"
-                      onClick={handleAutoOnboard}
-                      disabled={onboardingBusy}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-fuchsia-500/35 bg-fuchsia-500/15 px-3 py-2 text-xs font-semibold text-fuchsia-200 transition hover:bg-fuchsia-500/25 disabled:opacity-60"
-                    >
-                      {onboardingBusy ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <Plus className="h-3.5 w-3.5" />
-                      )}
-                      Auto-Onboard pixelmint.ai to RailKit
-                    </button>
-                  </div>
-                </div>
-
-                {/* User ID + Demo Balance Controls */}
-                <div className="flex flex-col gap-1.5 lg:col-span-7">
-                  <label className="text-[11px] font-semibold uppercase tracking-wider text-stone-400">
-                    Active End-User & Demo Credit Controls
-                  </label>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <input
-                      type="text"
-                      value={userId}
-                      onChange={(e) => setUserId(e.target.value)}
-                      placeholder="creator_demo_1"
-                      className="w-40 rounded-lg border border-stone-800 bg-stone-950/90 px-3 py-2 font-mono text-xs text-stone-100 outline-none focus:border-amber-500/60"
-                    />
-                    {isAdmin ? (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => handleDemoGrant("grant")}
-                          disabled={!activeProject || grantBusy !== null}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/15 px-3 py-2 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/25 disabled:opacity-50"
-                        >
-                          {grantBusy === "grant" ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                          ) : (
-                            <Coins className="h-3.5 w-3.5" />
-                          )}
-                          +500 Test Credits
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDemoGrant("drain")}
-                          disabled={!activeProject || grantBusy !== null}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/35 bg-rose-500/15 px-3 py-2 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/25 disabled:opacity-50"
-                        >
-                          {grantBusy === "drain" ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                          ) : (
-                            <ShieldAlert className="h-3.5 w-3.5" />
-                          )}
-                          Set Balance to 0 (Test 402)
-                        </button>
-                      </>
-                    ) : (
-                      <a
-                        href="/"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-xs font-medium text-amber-200/90 transition hover:border-amber-400/40 hover:bg-amber-500/15"
-                      >
-                        <Lock className="h-3.5 w-3.5 text-amber-400" />
-                        Admin Controls Locked — Unlock in RailKit
-                      </a>
-                    )}
-                    {activeProject && (
-                      <a
-                        href={checkoutUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/20"
-                      >
-                        Buy Real Pack via Stripe Checkout
-                        <ExternalLink className="h-3 w-3" />
-                      </a>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              {notice && (
-                <div
-                  className={`mt-3 flex items-center justify-between rounded-xl border px-3 py-2 text-xs ${
-                    notice.tone === "error"
-                      ? "border-rose-500/35 bg-rose-500/10 text-rose-200"
-                      : notice.tone === "success"
-                        ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-200"
-                        : "border-amber-500/30 bg-amber-500/10 text-amber-200"
-                  }`}
-                >
-                  <span>{notice.text}</span>
-                  <button
-                    type="button"
-                    onClick={() => setNotice(null)}
-                    className="ml-2 text-current opacity-70 hover:opacity-100"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              )}
-            </div>
+              </h1>
+              <p className="mx-auto mt-4 max-w-xl text-base text-zinc-400 sm:text-lg">
+                Describe any scene and PixelMint turns it into a high-quality image in seconds.
+              </p>
+            </>
           )}
-        </section>
+          {hasWork && <h1 className="sr-only">PixelMint studio</h1>}
 
-        {/* Main Studio Workspace */}
-        <div className="grid gap-6 lg:grid-cols-12">
-          {/* Left Column: Prompt Studio + Image Canvas */}
-          <div className="space-y-6 lg:col-span-7">
-            {/* Prompt Composer Card */}
-            <form
-              onSubmit={handleGenerate}
-              className="rounded-2xl border border-fuchsia-500/20 bg-[#130e1d]/90 p-5 shadow-2xl shadow-black/50"
-            >
-              <div className="mb-3 flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Wand2 className="h-4 w-4 text-fuchsia-400" />
-                  <h1 className="text-sm font-semibold text-white">
-                    Create a Visual
-                  </h1>
-                </div>
-                <span className="rounded-full border border-stone-800 bg-stone-950/80 px-2.5 py-0.5 font-mono text-[11px] text-amber-300">
-                  gemini-3.1-flash-lite-image
-                </span>
-              </div>
-
+          <form onSubmit={onSubmit} className={hasWork ? "" : "mt-10"}>
+            <div className="group rounded-2xl border border-white/10 bg-[#141416] p-2 text-left shadow-2xl shadow-black/40 transition focus-within:border-orange-400/50 focus-within:ring-4 focus-within:ring-orange-500/10">
+              <label htmlFor="pm-prompt" className="sr-only">
+                Describe the image you want to create
+              </label>
               <textarea
-                rows={3}
+                id="pm-prompt"
+                ref={textareaRef}
                 value={prompt}
-                onChange={(e) => setPrompt(e.target.value)}
-                placeholder="Describe the image you want to generate..."
-                className="w-full resize-none rounded-xl border border-stone-800 bg-[#0a0710] px-4 py-3 text-sm text-stone-100 placeholder-stone-500 outline-none transition focus:border-fuchsia-500/60 focus:ring-2 focus:ring-fuchsia-500/20"
+                onChange={(e) => setPrompt(e.target.value.slice(0, MAX_PROMPT))}
+                onKeyDown={onPromptKey}
+                rows={3}
+                maxLength={MAX_PROMPT}
+                placeholder="A lighthouse on a cliff at golden hour, painted in thick oil brushstrokes…"
+                className="block w-full resize-none bg-transparent px-3 py-2.5 text-base text-zinc-100 placeholder:text-zinc-600 focus:outline-none sm:text-[15px]"
               />
-
-              {/* Creative Presets */}
-              <div className="mt-3 flex flex-wrap items-center gap-2">
-                <span className="text-[11px] font-medium text-stone-500">
-                  Presets:
+              <div className="flex items-center justify-between gap-3 px-2 pb-1 pt-1">
+                <span className="hidden text-xs text-zinc-600 sm:inline">
+                  <kbd className="rounded border border-white/10 px-1 font-sans">⌘</kbd>{" "}
+                  <kbd className="rounded border border-white/10 px-1 font-sans">Enter</kbd> to generate
                 </span>
-                {PROMPT_PRESETS.map((preset) => (
-                  <button
-                    key={preset.label}
-                    type="button"
-                    onClick={() => setPrompt(preset.prompt)}
-                    className={`rounded-full border px-3 py-1 text-[11px] font-medium transition ${
-                      prompt === preset.prompt
-                        ? "border-fuchsia-400/50 bg-fuchsia-500/20 text-fuchsia-100"
-                        : "border-stone-800 bg-stone-900/70 text-stone-300 hover:border-stone-700 hover:text-white"
-                    }`}
-                  >
-                    {preset.label}
-                  </button>
-                ))}
-              </div>
-
-              <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-                <div className="text-[11px] text-stone-400">
-                  Routed via{" "}
-                  <code className="rounded bg-stone-900 px-1.5 py-0.5 font-mono text-fuchsia-300">
-                    POST /api/pixelmint/generate
-                  </code>{" "}
-                  · Server-side RailKit key · Real tokens metered to Stripe
-                </div>
-
+                <span className="text-xs tabular-nums text-zinc-600 sm:hidden">
+                  {prompt.length}/{MAX_PROMPT}
+                </span>
                 <button
                   type="submit"
-                  disabled={generating || !activeProject || !prompt.trim()}
-                  className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-fuchsia-500 via-rose-500 to-amber-500 px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-fuchsia-500/30 transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
+                  disabled={!prompt.trim() || !!generating}
+                  aria-busy={!!generating}
+                  className={`${primaryButton} min-w-[132px]`}
                 >
                   {generating ? (
                     <>
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                      Generating via RailKit Proxy...
+                      <span
+                        aria-hidden
+                        className="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white"
+                      />
+                      Creating…
                     </>
                   ) : (
                     <>
-                      <Sparkles className="h-4 w-4" />
-                      Generate Image (Live Gemini via RailKit Proxy)
+                      <Wand2 className="h-4 w-4" aria-hidden />
+                      Generate
                     </>
                   )}
                 </button>
               </div>
-            </form>
-
-            {/* Studio Canvas / Gallery Card */}
-            <div className="overflow-hidden rounded-2xl border border-stone-800/90 bg-[#120d1b]/90 shadow-2xl shadow-black/50">
-              <div className="flex items-center justify-between border-b border-stone-800/80 px-5 py-3">
-                <div className="flex items-center gap-2">
-                  <ImageIcon className="h-4 w-4 text-amber-400" />
-                  <span className="text-xs font-semibold uppercase tracking-wider text-stone-300">
-                    Studio Canvas
-                  </span>
-                </div>
-                {activeItem && (
-                  <div className="flex items-center gap-2 text-[11px] text-stone-400">
-                    <span className="font-mono text-stone-300">
-                      {(activeItem.elapsedMs / 1000).toFixed(1)}s
-                    </span>
-                    {activeItem.imageDataUrl && (
-                      <button
-                        type="button"
-                        onClick={() => handleDownloadImage(activeItem)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-stone-700 bg-stone-900 px-2.5 py-1 text-[11px] font-medium text-stone-200 transition hover:border-fuchsia-500/50 hover:text-white"
-                      >
-                        <Download className="h-3 w-3" />
-                        Download
-                      </button>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              <div className="p-5">
-                {generating ? (
-                  <div className="flex aspect-[4/3] flex-col items-center justify-center rounded-xl border border-fuchsia-500/25 bg-gradient-to-br from-fuchsia-950/30 via-[#0e0a16] to-amber-950/20 p-6 text-center">
-                    <div className="relative flex h-14 w-14 items-center justify-center">
-                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-fuchsia-500/30" />
-                      <div className="relative flex h-12 w-12 items-center justify-center rounded-full bg-gradient-to-br from-fuchsia-500 to-amber-500 text-white shadow-lg">
-                        <Loader2 className="h-6 w-6 animate-spin" />
-                      </div>
-                    </div>
-                    <p className="mt-4 text-sm font-semibold text-white">
-                      Synthesizing image with Gemini 3.1 Flash-Lite Image...
-                    </p>
-                    <p className="mt-1 max-w-sm text-xs text-stone-400">
-                      RailKit passed pre-flight balance check in &lt;5ms and is
-                      waiting to intercept live multimodal{" "}
-                      <code className="font-mono text-fuchsia-300">
-                        usageMetadata
-                      </code>{" "}
-                      tokens.
-                    </p>
-                  </div>
-                ) : activeItem && activeItem.imageDataUrl ? (
-                  <div className="space-y-3">
-                    <div className="overflow-hidden rounded-xl border border-stone-800 bg-black/60">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={activeItem.imageDataUrl}
-                        alt={activeItem.prompt}
-                        className="max-h-[480px] w-full object-contain"
-                      />
-                    </div>
-                    <div className="flex flex-wrap items-start justify-between gap-2 rounded-xl border border-stone-800/80 bg-stone-950/60 px-3.5 py-2.5">
-                      <div className="min-w-0 flex-1">
-                        <div className="text-xs font-medium text-stone-200">
-                          &ldquo;{activeItem.prompt}&rdquo;
-                        </div>
-                        {activeItem.responseText && (
-                          <p className="mt-1 text-[11px] text-stone-400">
-                            {activeItem.responseText}
-                          </p>
-                        )}
-                      </div>
-                      <span className="shrink-0 rounded-md bg-fuchsia-500/15 px-2 py-0.5 font-mono text-[10px] text-fuchsia-300">
-                        {activeItem.modelUsed}
-                      </span>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="flex aspect-[4/3] flex-col items-center justify-center rounded-xl border border-dashed border-stone-800 bg-[#0c0813]/70 p-8 text-center">
-                    <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-fuchsia-500/20 to-amber-500/20 text-fuchsia-300 ring-1 ring-fuchsia-500/30">
-                      <Aperture className="h-6 w-6" />
-                    </div>
-                    <h2 className="mt-4 text-sm font-semibold text-white">
-                      Ready to generate your first live AI image
-                    </h2>
-                    <p className="mt-1.5 max-w-md text-xs leading-relaxed text-stone-400">
-                      Pick a creative preset above and click{" "}
-                      <strong className="text-stone-200">Generate Image</strong>.
-                      PixelMint sends the prompt through RailKit&apos;s live
-                      Gemini proxy, intercepts exact{" "}
-                      <code className="font-mono text-amber-300">IMAGE</code>{" "}
-                      output tokens, deducts credits, and emits a Stripe Billing
-                      Meter Event.
-                    </p>
-                  </div>
-                )}
-
-                {/* Session History Strip */}
-                {gallery.length > 1 && (
-                  <div className="mt-4 border-t border-stone-800/80 pt-3">
-                    <div className="mb-2 flex items-center gap-1.5 text-[11px] font-medium text-stone-400">
-                      <Layers className="h-3.5 w-3.5" />
-                      Session Creations ({gallery.length})
-                    </div>
-                    <div className="flex gap-2.5 overflow-x-auto pb-1">
-                      {gallery.map((item) => {
-                        const isSelected = activeItem?.id === item.id;
-                        return (
-                          <button
-                            key={item.id}
-                            type="button"
-                            onClick={() => setActiveItemId(item.id)}
-                            className={`group relative h-16 w-20 shrink-0 overflow-hidden rounded-lg border transition ${
-                              isSelected
-                                ? "border-fuchsia-400 ring-2 ring-fuchsia-500/40"
-                                : "border-stone-800 opacity-75 hover:opacity-100"
-                            }`}
-                            title={item.prompt}
-                          >
-                            {item.imageDataUrl ? (
-                              /* eslint-disable-next-line @next/next/no-img-element */
-                              <img
-                                src={item.imageDataUrl}
-                                alt=""
-                                className="h-full w-full object-cover"
-                              />
-                            ) : (
-                              <div className="flex h-full w-full items-center justify-center bg-stone-900 text-[10px] text-stone-500">
-                                Image
-                              </div>
-                            )}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-              </div>
             </div>
+          </form>
+
+          <div className="mt-4 flex flex-wrap justify-center gap-2" aria-label="Prompt ideas" role="group">
+            {INSPIRATION.map((idea) => (
+              <button
+                key={idea}
+                type="button"
+                onClick={() => applyIdea(idea)}
+                className="max-w-full truncate rounded-full border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs text-zinc-400 transition hover:border-white/20 hover:bg-white/[0.06] hover:text-zinc-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400"
+              >
+                {idea}
+              </button>
+            ))}
           </div>
 
-          {/* Right Column: Live Intercepted Token & Stripe Billing Telemetry */}
-          <div className="space-y-5 lg:col-span-5">
-            <div className="rounded-2xl border border-stone-800/90 bg-[#120d1b]/95 p-5 shadow-2xl shadow-black/50">
-              <div className="flex items-center justify-between border-b border-stone-800/80 pb-3.5">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="relative flex h-2 w-2">
-                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-                      <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
-                    </span>
-                    <h2 className="text-sm font-semibold text-white">
-                      Live Intercepted Token & Stripe Billing
-                    </h2>
-                  </div>
-                  <p className="mt-0.5 text-[11px] text-stone-400">
-                    Real-time RailKit proxy settlement per image generation
-                  </p>
-                </div>
-                {activeItem && (
-                  <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-300">
-                    HTTP 200 · {activeItem.billing.latencyMs}ms gate
-                  </span>
-                )}
+          {/* Inline status: credits used / errors */}
+          <div className="mt-4 min-h-6">
+            {spent && (
+              <p key={spent.key} className="pm-fade-in text-sm text-zinc-500">
+                <span className="font-medium text-orange-300">−{spent.credits.toLocaleString()} credits</span>
+                {balance !== null && <> · {balance.toLocaleString()} left</>}
+              </p>
+            )}
+            {error && (
+              <div
+                role="alert"
+                className="pm-fade-in mx-auto flex max-w-xl flex-col items-center gap-3 rounded-xl border border-rose-500/20 bg-rose-500/[0.07] px-4 py-3 text-left text-sm text-rose-200 sm:flex-row"
+              >
+                <AlertCircle className="h-4 w-4 flex-none text-rose-400" aria-hidden />
+                <span className="flex-1">{error.message}</span>
+                <button
+                  type="button"
+                  onClick={() => void generate(error.prompt)}
+                  className="inline-flex flex-none items-center gap-1.5 rounded-lg bg-white/10 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden />
+                  Retry
+                </button>
               </div>
+            )}
+          </div>
+        </section>
 
-              {activeItem ? (
-                <div className="mt-4 space-y-4">
-                  {/* Token Breakdown */}
-                  <div>
-                    <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-stone-400">
-                      Intercepted Gemini Multimodal Tokens
-                    </div>
-                    <div className="grid grid-cols-3 gap-2.5">
-                      <div className="rounded-xl border border-stone-800 bg-stone-950/70 p-3">
-                        <div className="text-[10px] font-medium text-stone-400">
-                          Prompt (TEXT)
-                        </div>
-                        <div className="mt-1 font-mono text-lg font-bold tabular-nums text-white">
-                          {activeItem.usage.inputTokens.toLocaleString()}
-                        </div>
-                      </div>
-                      <div className="rounded-xl border border-fuchsia-500/30 bg-fuchsia-500/10 p-3">
-                        <div className="text-[10px] font-medium text-fuchsia-300">
-                          Output (IMAGE)
-                        </div>
-                        <div className="mt-1 font-mono text-lg font-bold tabular-nums text-fuchsia-200">
-                          {(
-                            activeItem.usage.imageOutputTokens ||
-                            activeItem.usage.outputTokens
-                          ).toLocaleString()}
-                        </div>
-                      </div>
-                      <div className="rounded-xl border border-stone-800 bg-stone-950/70 p-3">
-                        <div className="text-[10px] font-medium text-stone-400">
-                          Total Tokens
-                        </div>
-                        <div className="mt-1 font-mono text-lg font-bold tabular-nums text-amber-300">
-                          {activeItem.usage.totalTokens.toLocaleString()}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Unit Economics: Provider Cost vs Billed vs Credits */}
-                  <div>
-                    <div className="mb-2 flex items-center justify-between">
-                      <span className="text-[11px] font-semibold uppercase tracking-wider text-stone-400">
-                        Unit Economics & Credit Settlement
-                      </span>
-                      <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-300">
-                        {activeItem.billing.marginPercent.toFixed(1)}% Gross Margin
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2.5">
-                      <div className="rounded-xl border border-stone-800 bg-stone-950/70 p-3">
-                        <div className="text-[11px] text-stone-400">
-                          Provider Cost (COGS)
-                        </div>
-                        <div className="mt-1 font-mono text-base font-bold tabular-nums text-stone-200">
-                          ${activeItem.billing.providerCostUsd.toFixed(4)}
-                        </div>
-                      </div>
-                      <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 p-3">
-                        <div className="text-[11px] text-emerald-300">
-                          Billed to User
-                        </div>
-                        <div className="mt-1 font-mono text-base font-bold tabular-nums text-emerald-200">
-                          ${activeItem.billing.billedUsd.toFixed(4)}
-                        </div>
-                      </div>
-                      <div className="rounded-xl border border-amber-500/25 bg-amber-500/10 p-3">
-                        <div className="text-[11px] text-amber-300">
-                          Credits Deducted
-                        </div>
-                        <div className="mt-1 font-mono text-base font-bold tabular-nums text-amber-200">
-                          -{activeItem.billing.creditsDeducted.toLocaleString()}
-                        </div>
-                      </div>
-                      <div className="rounded-xl border border-stone-800 bg-stone-950/70 p-3">
-                        <div className="text-[11px] text-stone-400">
-                          Remaining Balance
-                        </div>
-                        <div className="mt-1 font-mono text-base font-bold tabular-nums text-white">
-                          {activeItem.billing.remainingCredits.toLocaleString()}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Stripe Meter Event ID */}
-                  <div className="rounded-xl border border-indigo-500/25 bg-indigo-500/10 p-3.5">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-semibold uppercase tracking-wider text-indigo-300">
-                        Stripe Billing Meter Event
-                      </span>
-                      <span className="rounded-full bg-indigo-500/20 px-2 py-0.5 text-[10px] font-medium text-indigo-200">
-                        Stripe Sandbox
-                      </span>
-                    </div>
-                    <div className="mt-1.5 flex items-center justify-between gap-2">
-                      <code className="truncate font-mono text-xs text-white">
-                        {activeItem.billing.stripeMeterEventId ??
-                          "local_only (grant credits to link Stripe customer)"}
-                      </code>
-                      {activeItem.billing.stripeMeterEventId && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            copyValue(
-                              "meter",
-                              activeItem.billing.stripeMeterEventId!
-                            )
-                          }
-                          className="shrink-0 rounded p-1 text-indigo-300 hover:bg-indigo-500/20 hover:text-white"
-                          title="Copy Stripe Meter Event ID"
-                        >
-                          {copiedId === "meter" ? (
-                            <Check className="h-3.5 w-3.5 text-emerald-400" />
-                          ) : (
-                            <Copy className="h-3.5 w-3.5" />
-                          )}
-                        </button>
-                      )}
-                    </div>
-                    {activeItem.billing.stripeNote && (
-                      <p className="mt-1 text-[11px] text-amber-300">
-                        {activeItem.billing.stripeNote}
-                      </p>
-                    )}
-                  </div>
-
-                  {/* Expandable Raw Gemini usageMetadata & X-RailKit-* Headers Drawer */}
-                  <div className="overflow-hidden rounded-xl border border-stone-800 bg-[#0a0710]">
+        {/* Gallery */}
+        <section aria-labelledby="pm-gallery-title" className="mt-10">
+          {hasWork ? (
+            <>
+              <div className="mb-4 flex items-baseline justify-between">
+                <h2 id="pm-gallery-title" className="text-sm font-semibold uppercase tracking-wider text-zinc-500">
+                  Your creations
+                </h2>
+                <span className="text-xs text-zinc-600">{gallery.length} this session</span>
+              </div>
+              <ul className="grid grid-cols-1 gap-3 min-[480px]:grid-cols-2 lg:grid-cols-3">
+                {generating && <PendingTile prompt={generating} elapsed={elapsed} />}
+                {gallery.map((item) => (
+                  <li key={item.id} className="pm-fade-in">
                     <button
                       type="button"
-                      onClick={() => setInspectOpen((v) => !v)}
-                      className="flex w-full items-center justify-between px-3.5 py-2.5 text-left text-xs font-medium text-stone-300 transition hover:bg-stone-900/70 hover:text-white"
+                      onClick={() => setLightbox(item)}
+                      className="group relative block aspect-square w-full overflow-hidden rounded-2xl border border-white/10 bg-zinc-900 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400"
+                      aria-label={`Open image: ${item.prompt}`}
                     >
-                      <span className="inline-flex items-center gap-2">
-                        <Terminal className="h-3.5 w-3.5 text-fuchsia-400" />
-                        Inspect Raw Gemini{" "}
-                        <code className="font-mono text-amber-300">
-                          usageMetadata
-                        </code>{" "}
-                        &amp;{" "}
-                        <code className="font-mono text-fuchsia-300">
-                          X-RailKit-*
-                        </code>{" "}
-                        Headers
-                      </span>
-                      {inspectOpen ? (
-                        <ChevronUp className="h-4 w-4 text-stone-500" />
+                      {item.imageDataUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={item.imageDataUrl}
+                          alt=""
+                          className="h-full w-full object-cover transition duration-500 group-hover:scale-[1.03]"
+                        />
                       ) : (
-                        <ChevronDown className="h-4 w-4 text-stone-500" />
+                        <span className="flex h-full w-full flex-col items-center justify-center gap-2 text-zinc-600">
+                          <ImageOff className="h-7 w-7" aria-hidden />
+                          <span className="text-xs">No image returned</span>
+                        </span>
                       )}
+                      <span className="pointer-events-none absolute inset-x-0 bottom-0 translate-y-1 bg-gradient-to-t from-black/85 via-black/40 to-transparent p-4 opacity-0 transition group-hover:translate-y-0 group-hover:opacity-100 group-focus-visible:translate-y-0 group-focus-visible:opacity-100">
+                        <span className="line-clamp-2 text-sm text-white">{item.prompt}</span>
+                      </span>
                     </button>
-
-                    {inspectOpen && (
-                      <div className="space-y-3 border-t border-stone-800 p-3.5">
-                        <div>
-                          <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-stone-500">
-                            Raw Gemini usageMetadata
-                          </div>
-                          <pre className="max-h-44 overflow-auto rounded-lg border border-stone-800/80 bg-black/70 p-2.5 font-mono text-[11px] leading-relaxed text-emerald-300">
-                            {JSON.stringify(
-                              activeItem.rawGeminiUsage ?? {},
-                              null,
-                              2
-                            )}
-                          </pre>
-                        </div>
-
-                        <div>
-                          <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-stone-500">
-                            X-RailKit-* Response Headers
-                          </div>
-                          <div className="space-y-1 rounded-lg border border-stone-800/80 bg-black/70 p-2.5 font-mono text-[11px]">
-                            {Object.entries(activeItem.headers).map(
-                              ([k, v]) => (
-                                <div
-                                  key={k}
-                                  className="flex items-start justify-between gap-2"
-                                >
-                                  <span className="text-fuchsia-300">{k}:</span>
-                                  <span className="truncate text-right text-stone-200">
-                                    {v}
-                                  </span>
-                                </div>
-                              )
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                    )}
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : (
+            <>
+              <h2 id="pm-gallery-title" className="sr-only">
+                Your creations
+              </h2>
+              <div className="grid grid-cols-1 gap-3 text-left sm:grid-cols-3">
+                {[
+                  { t: "Any style", d: "Photoreal, illustration, 3D, poster art — just describe it." },
+                  { t: "Seconds, not hours", d: "Most images are ready in under 20 seconds." },
+                  { t: "Yours to keep", d: "Download full-resolution files for your projects." },
+                ].map((f) => (
+                  <div key={f.t} className="rounded-2xl border border-white/5 bg-white/[0.02] p-5">
+                    <p className="text-sm font-semibold text-zinc-200">{f.t}</p>
+                    <p className="mt-1 text-sm text-zinc-500">{f.d}</p>
                   </div>
-                </div>
-              ) : (
-                <div className="mt-5 rounded-xl border border-dashed border-stone-800 bg-stone-950/50 p-6 text-center">
-                  <Zap className="mx-auto h-6 w-6 text-fuchsia-400/70" />
-                  <p className="mt-2.5 text-xs font-medium text-stone-300">
-                    Waiting for live image generation
-                  </p>
-                  <p className="mt-1 text-[11px] leading-relaxed text-stone-500">
-                    Once you generate an image, exact Gemini{" "}
-                    <code className="font-mono text-stone-300">
-                      promptTokenCount
-                    </code>
-                    ,{" "}
-                    <code className="font-mono text-stone-300">
-                      IMAGE candidatesTokenCount
-                    </code>
-                    , real COGS vs. margin, credits deducted, and the live
-                    Stripe Meter Event ID will appear here.
-                  </p>
-                </div>
-              )}
-            </div>
-
-            {/* Subtle Architecture Footnote */}
-            <div className="rounded-2xl border border-stone-800/70 bg-[#100b18]/70 p-4 text-xs text-stone-400">
-              <div className="font-semibold text-stone-200">
-                How PixelMint integrates RailKit (Zero Billing Code)
+                ))}
               </div>
-              <ol className="mt-2 list-decimal space-y-1 pl-4 text-[11px] leading-relaxed text-stone-400">
-                <li>
-                  Pre-flight check verifies{" "}
-                  <strong className="text-stone-200">{userId || "user"}</strong>{" "}
-                  balance in &lt;5ms (returns{" "}
-                  <code className="font-mono text-rose-300">HTTP 402</code> if
-                  0).
-                </li>
-                <li>
-                  Proxy calls live{" "}
-                  <code className="font-mono text-amber-300">
-                    gemini-3.1-flash-lite-image
-                  </code>{" "}
-                  and intercepts real multimodal token counts.
-                </li>
-                <li>
-                  RailKit computes COGS ($30/1M image output tokens), applies{" "}
-                  {activeProject?.targetMarginPercent ?? 75}% margin, deducts
-                  credits, and meters to Stripe Sandbox.
-                </li>
-              </ol>
-            </div>
-          </div>
-        </div>
+            </>
+          )}
+        </section>
       </main>
 
-      {/* HTTP 402 Payment Required Modal */}
-      {blockedModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-md overflow-hidden rounded-2xl border border-rose-500/40 bg-[#140d1c] shadow-2xl shadow-rose-950/50">
-            <div className="flex items-start justify-between border-b border-rose-500/20 bg-rose-500/10 px-5 py-4">
-              <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-500/20 text-rose-300 ring-1 ring-rose-500/40">
-                  <AlertTriangle className="h-5 w-5" />
-                </div>
-                <div>
-                  <div className="font-mono text-[11px] font-bold uppercase tracking-wider text-rose-300">
-                    HTTP 402 Payment Required
-                  </div>
-                  <h3 className="text-base font-bold text-white">
-                    Out of {activeProject?.creditUnitName ?? "Credits"}
-                  </h3>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setBlockedModal(null)}
-                className="rounded-lg p-1 text-stone-400 hover:bg-stone-800 hover:text-white"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
+      <footer className="border-t border-white/5 py-8 text-center text-xs text-zinc-600">
+        © {new Date().getFullYear()} PixelMint · Terms · Privacy
+      </footer>
 
-            <div className="space-y-4 p-5">
-              <p className="text-xs leading-relaxed text-stone-300">
-                {blockedModal.message}
-              </p>
+      {/* Screen-reader status announcements */}
+      <p className="sr-only" role="status" aria-live="polite">
+        {status}
+      </p>
 
-              <div className="rounded-xl border border-stone-800 bg-stone-950/80 p-3 font-mono text-[11px]">
-                <div className="flex items-center justify-between text-stone-400">
-                  <span>Pre-flight Gate Latency</span>
-                  <span className="font-semibold text-emerald-300">
-                    {blockedModal.latencyMs}ms (0 Gemini tokens burned)
-                  </span>
-                </div>
-                <div className="mt-1 flex items-center justify-between text-stone-400">
-                  <span>X-RailKit-Credits-Remaining</span>
-                  <span className="font-semibold text-rose-300">0</span>
-                </div>
-              </div>
-
-              <div className="flex flex-col gap-2.5">
-                <a
-                  href={blockedModal.topupUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-fuchsia-500 via-rose-500 to-amber-500 px-4 py-2.5 text-sm font-semibold text-white shadow-lg shadow-fuchsia-500/25 transition hover:brightness-110"
-                >
-                  <CreditCard className="h-4 w-4" />
-                  Top Up via Stripe Checkout
-                  <ExternalLink className="h-3.5 w-3.5" />
-                </a>
-
-                {isAdmin && (
-                  <button
-                    type="button"
-                    onClick={() => handleDemoGrant("grant")}
-                    disabled={grantBusy !== null}
-                    className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/15 px-4 py-2 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/25 disabled:opacity-50"
-                  >
-                    {grantBusy === "grant" ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Coins className="h-3.5 w-3.5" />
-                    )}
-                    Or Grant +500 Test Credits (Instant Demo)
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      <SignInDialog
+        open={signInOpen}
+        onClose={() => {
+          setSignInOpen(false);
+          setPendingAfterSignIn(false);
+        }}
+        onSignIn={signIn}
+        reason={signInReason}
+      />
+      <OutOfCreditsDialog
+        open={!!outOfCredits}
+        onClose={() => setOutOfCredits(null)}
+        onBuy={() => void buyCredits(outOfCredits?.topupUrl)}
+        firstRun={firstRun}
+        revoked={!!outOfCredits?.revoked}
+      />
+      <Lightbox item={lightbox} onClose={() => setLightbox(null)} />
     </div>
   );
 }

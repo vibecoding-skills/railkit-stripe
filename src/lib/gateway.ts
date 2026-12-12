@@ -1,6 +1,6 @@
 import crypto from "crypto";
 import { NextResponse } from "next/server";
-import { valueTokens } from "./models";
+import { projectModelPrice, UnknownModelError, valueTokens } from "./models";
 import {
   appendUsageLog,
   findProjectCustomer,
@@ -8,6 +8,7 @@ import {
 } from "./store";
 import { getStripe, isStripeConfigured } from "./stripe";
 import type { Project, ProjectCustomer } from "./types";
+import { getRemainingCredits } from "@/lib/credits";
 
 export const GATEWAY_EXPOSE_HEADERS = [
   "X-RailKit-Model",
@@ -127,12 +128,10 @@ export function preFlightCheck(
   const topupUrl = `${baseUrl.replace(/\/+$/, "")}/p/${encodeURIComponent(
     project.slug
   )}?user=${encodeURIComponent(externalUserId)}`;
-  const latencyMs = Number(
-    Math.max(0.3, Math.min(4.8, performance.now() - start)).toFixed(2)
-  );
+  const latencyMs = Number((performance.now() - start).toFixed(2));
 
   const remainingCredits = customer
-    ? Math.max(0, customer.creditsGranted - customer.creditsUsed)
+    ? getRemainingCredits(customer)
     : 0;
 
   if (!customer || customer.status === "revoked" || remainingCredits <= 0) {
@@ -142,7 +141,7 @@ export function preFlightCheck(
       projectId: project.id,
       customerId: customer?.id ?? "unregistered",
       externalUserId,
-      modelId: project.selectedModelIds[0] || "gemini-3.1-flash-lite",
+      modelId: project.selectedModelIds[0] ?? "unknown",
       inputTokens: 0,
       outputTokens: 0,
       providerCostUsd: 0,
@@ -231,12 +230,15 @@ export async function settleGatewayUsage({
   const safeIn = Math.max(0, Math.floor(Number(inputTokens) || 0));
   const safeOut = Math.max(0, Math.floor(Number(outputTokens) || 0));
 
+  const price = projectModelPrice(project, modelId);
+  if (!price) throw new UnknownModelError(modelId);
   const valuation = valueTokens({
     modelId,
     inputTokens: safeIn,
     outputTokens: safeOut,
     targetMarginPercent: project.targetMarginPercent,
     creditPriceUsd: project.creditPriceUsd,
+    price,
   });
 
   const creditsDeducted = Math.max(1, valuation.creditsRequired);
@@ -363,19 +365,26 @@ export async function callLiveGemini({
   prompt,
   mode = "text",
   rawBody,
+  billableModels,
 }: {
   apiKey: string;
   model?: string;
   prompt?: string;
   mode?: "text" | "image";
   rawBody?: Record<string, unknown>;
+  /** Only these models may be called (the ones the website has prices for). */
+  billableModels: string[];
 }): Promise<LiveGeminiResult> {
   const cascade =
     mode === "image" ? DEFAULT_GEMINI_IMAGE_CASCADE : DEFAULT_GEMINI_CASCADE;
 
+  const allowed = new Set(billableModels);
   const candidates = Array.from(
     new Set([...(model?.trim() ? [model.trim()] : []), ...cascade])
-  );
+  ).filter((m) => allowed.has(m));
+  if (candidates.length === 0) {
+    throw new UnknownModelError(model?.trim() || cascade[0]);
+  }
 
   let payload: Record<string, unknown>;
   if (rawBody && Array.isArray(rawBody.contents)) {

@@ -9,6 +9,7 @@ import {
   revokeCustomerByStripeId,
   upsertCustomer,
 } from "@/lib/store";
+import { paymentToUsd, projectRates } from "@/lib/fx";
 
 export async function POST(req: Request) {
   if (!isStripeConfigured()) {
@@ -62,15 +63,11 @@ export async function POST(req: Request) {
             getCustomerById(stripeCustomerId);
 
           if (project && customer) {
-            const credits = Number(session.metadata?.railkit_credits) || 10000;
+            const credits = Number(session.metadata?.railkit_credits);
+            if (!(credits > 0)) break;
             const currency = (session.currency || "usd").toLowerCase();
             const amountMajor = (session.amount_total || 0) / 100;
-            const paidUsd =
-              currency === "usd"
-                ? amountMajor
-                : currency === "eur"
-                  ? Number((amountMajor / 0.92).toFixed(2))
-                  : Number((amountMajor / 84).toFixed(2));
+            const paidUsd = await paymentToUsd(amountMajor, currency, projectRates(project));
 
             customer.creditsGranted += credits;
             customer.totalPaidUsd = Number(

@@ -1,32 +1,27 @@
 import { NextResponse } from "next/server";
-import { isAdminProtected, isAdminRequest, maskApiKey } from "@/lib/adminAuth";
+import { getViewer, unauthorized } from "@/lib/auth";
+import { projectForViewer } from "@/lib/projectView";
 import { getStripeAccountStatus } from "@/lib/stripe";
-import { readStore } from "@/lib/store";
+import { listProjectsForOwner, readStore } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
 
+/** Websites, customers and usage for the signed-in account only. */
 export async function GET(req: Request) {
-  const isAdmin = isAdminRequest(req);
-  const adminProtected = isAdminProtected();
+  const viewer = getViewer(req);
+  if (!viewer) return unauthorized();
 
-  const [stripeStatus, store] = await Promise.all([
-    getStripeAccountStatus(),
-    Promise.resolve(readStore()),
-  ]);
-
-  const projects = store.projects.map((p) => ({
-    ...p,
-    apiKey: isAdmin ? p.apiKey : "",
-    apiKeyMasked: maskApiKey(p.apiKey),
-  }));
+  const projects = listProjectsForOwner(viewer.kind === "operator" ? null : viewer.user.id);
+  const ids = new Set(projects.map((p) => p.id));
+  const store = readStore();
+  const stripeStatus = await getStripeAccountStatus();
 
   return NextResponse.json({
+    user: viewer.user,
+    operator: viewer.kind === "operator",
     stripeStatus,
-    projects,
-    customers: store.customers,
-    usageLogs: store.usageLogs,
-    updatedAt: store.updatedAt,
-    isAdmin,
-    adminProtected,
+    projects: projects.map((p) => projectForViewer(p, viewer)),
+    customers: store.customers.filter((c) => ids.has(c.projectId)),
+    usageLogs: store.usageLogs.filter((l) => ids.has(l.projectId)),
   });
 }

@@ -1,16 +1,33 @@
 import crypto from "crypto";
 import { NextResponse } from "next/server";
-import {
-  AI_MODELS,
-  DEFAULT_CREDIT_PRICE_USD,
-  DEFAULT_MODEL_IDS,
-} from "@/lib/models";
-import { fetchWebsiteMetadata, recommendTokenPricing } from "@/lib/onboard";
+import { AI_MODELS, buildCreditPacks, listPrice } from "@/lib/models";
+import { FxUnavailableError, getUsdRates } from "@/lib/fx";
+import { fetchWebsiteMetadata, recommendNaming } from "@/lib/onboard";
 import { getStripe, isStripeConfigured, stripeDashboardUrl } from "@/lib/stripe";
-import { ensureUniqueSlug, saveProject } from "@/lib/store";
-import type { CreditPack, Project } from "@/lib/types";
+import { ensureUniqueSlug, listProjectsForOwner, saveProject } from "@/lib/store";
+import { getViewer, unauthorized } from "@/lib/auth";
+import { projectForViewer } from "@/lib/projectView";
+
+export const dynamic = "force-dynamic";
+export const maxDuration = 60;
+
+const MAX_WEBSITES_PER_ACCOUNT = 20;
+import type { CreditPack, ModelPrice, Project } from "@/lib/types";
 
 export async function POST(req: Request) {
+  const viewer = getViewer(req);
+  if (!viewer) return unauthorized();
+  const ownerId = viewer.user.id;
+  if (
+    viewer.kind === "user" &&
+    listProjectsForOwner(ownerId).length >= MAX_WEBSITES_PER_ACCOUNT
+  ) {
+    return NextResponse.json(
+      { error: `You can connect up to ${MAX_WEBSITES_PER_ACCOUNT} websites per account.` },
+      { status: 400 }
+    );
+  }
+
   if (!isStripeConfigured()) {
     return NextResponse.json(
       {
@@ -30,6 +47,9 @@ export async function POST(req: Request) {
       selectedModelIds?: string[];
       creditUnitName?: string;
       geoPppDiscountPercent?: number;
+      creditPriceUsd?: number;
+      packPricesUsd?: number[];
+      modelPrices?: Record<string, ModelPrice>;
     };
 
     if (!body.websiteUrl || !body.websiteUrl.trim()) {
@@ -62,24 +82,69 @@ export async function POST(req: Request) {
     );
 
     const validModelSet = new Set(AI_MODELS.map((m) => m.id));
-    const selectedModelIds =
-      Array.isArray(body.selectedModelIds) && body.selectedModelIds.length > 0
-        ? body.selectedModelIds.filter((id) => validModelSet.has(id))
-        : DEFAULT_MODEL_IDS;
-    const finalModelIds =
-      selectedModelIds.length > 0 ? selectedModelIds : DEFAULT_MODEL_IDS;
+    const finalModelIds = Array.isArray(body.selectedModelIds)
+      ? body.selectedModelIds.filter((id) => validModelSet.has(id))
+      : [];
+    if (finalModelIds.length === 0) {
+      return NextResponse.json({ error: "Choose at least one AI model." }, { status: 400 });
+    }
 
-    // 2. Compute token valuation & 3 credit packs
-    const recommendation = await recommendTokenPricing(
+    // Owner-set token costs (pre-filled from provider list prices in the form)
+    const modelPrices: Record<string, ModelPrice> = {};
+    for (const id of finalModelIds) {
+      const given = body.modelPrices?.[id];
+      const fallback = listPrice(id)!;
+      const inP = Number(given?.inputPer1MUsd ?? fallback.inputPer1MUsd);
+      const outP = Number(given?.outputPer1MUsd ?? fallback.outputPer1MUsd);
+      if (!(inP >= 0 && outP >= 0 && inP < 10000 && outP < 10000)) {
+        return NextResponse.json({ error: `Enter valid token prices for ${id}.` }, { status: 400 });
+      }
+      modelPrices[id] = { inputPer1MUsd: inP, outputPer1MUsd: outP };
+    }
+
+    const creditPriceUsd = Number(body.creditPriceUsd);
+    if (!(creditPriceUsd > 0 && creditPriceUsd <= 1)) {
+      return NextResponse.json(
+        { error: "Credit value must be greater than $0 and at most $1 per credit." },
+        { status: 400 }
+      );
+    }
+    const packPricesUsd = Array.isArray(body.packPricesUsd) ? body.packPricesUsd.map(Number) : [];
+    if (
+      packPricesUsd.length !== 3 ||
+      packPricesUsd.some((p) => !(p >= 1 && p <= 10000)) ||
+      !(packPricesUsd[0] < packPricesUsd[1] && packPricesUsd[1] < packPricesUsd[2])
+    ) {
+      return NextResponse.json(
+        { error: "Enter three increasing pack prices between $1 and $10,000." },
+        { status: 400 }
+      );
+    }
+
+    // Live exchange rates for EUR / GBP / INR prices
+    let fx;
+    try {
+      fx = await getUsdRates();
+    } catch (err) {
+      const message = err instanceof FxUnavailableError ? err.message : "Exchange rates unavailable.";
+      return NextResponse.json({ error: message }, { status: 503 });
+    }
+
+    const naming = await recommendNaming(
       { ...siteMeta, name: projectName, description: projectDescription },
-      finalModelIds,
-      targetMarginPercent,
-      geoPppDiscountPercent
+      finalModelIds
     );
-
     const creditUnitName =
-      body.creditUnitName?.trim() || recommendation.creditUnitName;
-    const creditPriceUsd = DEFAULT_CREDIT_PRICE_USD;
+      body.creditUnitName?.trim().slice(0, 32) || naming.creditUnitName || "Credits";
+    const packs: CreditPack[] = buildCreditPacks(
+      packPricesUsd,
+      creditPriceUsd,
+      fx.rates,
+      geoPppDiscountPercent
+    ).map(({ priceInrAfterPpp, ...p }, i) => {
+      void priceInrAfterPpp;
+      return { ...p, name: naming.packNames?.[i] ?? p.name };
+    });
 
     const slug = ensureUniqueSlug(siteMeta.slug);
     const shortId = crypto.randomBytes(3).toString("hex");
@@ -118,7 +183,7 @@ export async function POST(req: Request) {
 
     // 3c. Multi-currency Prices for the 3 Credit Packs
     const provisionedPacks: CreditPack[] = [];
-    for (const pack of recommendation.packs) {
+    for (const pack of packs) {
       const price = await stripe.prices.create({
         product: product.id,
         currency: "usd",
@@ -142,24 +207,27 @@ export async function POST(req: Request) {
       });
     }
 
-    // 3d. Metered Overage Price ($0.001/credit = 0.1 cents per credit)
+    // 3d. Metered usage price: one credit = creditPriceUsd, converted at live FX
+    const centsDecimal = (usdPerCredit: number) => (usdPerCredit * 100).toFixed(8);
     const meteredPrice = await stripe.prices.create({
       product: product.id,
       currency: "usd",
-      unit_amount_decimal: "0.1",
+      unit_amount_decimal: centsDecimal(creditPriceUsd),
       recurring: {
         interval: "month",
         usage_type: "metered",
         meter: meter.id,
       },
-      nickname: `${projectName} Metered ${creditUnitName} ($0.001/credit)`,
+      nickname: `${projectName} metered ${creditUnitName}`,
       currency_options: {
-        eur: { unit_amount_decimal: "0.092" },
-        inr: { unit_amount_decimal: "8.4" },
+        eur: { unit_amount_decimal: centsDecimal(creditPriceUsd * fx.rates.EUR) },
+        gbp: { unit_amount_decimal: centsDecimal(creditPriceUsd * fx.rates.GBP) },
+        inr: { unit_amount_decimal: centsDecimal(creditPriceUsd * fx.rates.INR) },
       },
       metadata: {
         railkit_project_slug: slug,
         price_role: "metered_overage",
+        fx_date: fx.date,
       },
     });
 
@@ -212,6 +280,8 @@ export async function POST(req: Request) {
 
     const project: Project = {
       id: `proj_${shortId}`,
+      ownerId,
+      installation: {},
       slug,
       name: projectName,
       websiteUrl: siteMeta.websiteUrl,
@@ -224,6 +294,8 @@ export async function POST(req: Request) {
       creditPriceUsd,
       targetMarginPercent,
       selectedModelIds: finalModelIds,
+      modelPrices,
+      fx,
       geoPppDiscountPercent,
       packs: provisionedPacks,
       stripe: {
@@ -249,9 +321,9 @@ export async function POST(req: Request) {
     saveProject(project);
 
     return NextResponse.json({
-      project,
+      project: projectForViewer(project, viewer),
       scrapedLive: siteMeta.scrapedLive,
-      pricingSource: recommendation.generatedBy,
+      namingSource: naming.generatedBy,
     });
   } catch (err) {
     const message =

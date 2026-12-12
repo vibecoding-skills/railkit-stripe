@@ -7,6 +7,8 @@ import {
 } from "@/lib/gateway";
 import { getProjectBySlug } from "@/lib/store";
 import { getAppUrl } from "@/lib/stripe";
+import { pingFromServer } from "@/lib/installPing";
+import { projectModelPrice, UnknownModelError } from "@/lib/models";
 
 export const dynamic = "force-dynamic";
 
@@ -30,20 +32,14 @@ export async function POST(req: Request) {
     );
   }
 
-  const projectSlug =
-    typeof body.projectSlug === "string" ? body.projectSlug.trim() : "";
+  // PixelMint is one RailKit customer: its backend always bills its own project.
+  const projectSlug = (process.env.PIXELMINT_PROJECT_SLUG || "pixelmint").trim();
   const externalUserId =
     typeof body.userId === "string" ? body.userId.trim() : "";
   const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
 
-  if (!projectSlug) {
-    return gatewayJson(
-      { error: "missing_project_slug", message: "Provide projectSlug in JSON body." },
-      { status: 400 }
-    );
-  }
-
   const project = getProjectBySlug(projectSlug);
+  if (project) pingFromServer(project);
   if (!project) {
     return gatewayJson(
       { error: "project_not_found", message: "No RailKit project matches this slug." },
@@ -92,6 +88,7 @@ export async function POST(req: Request) {
     // 3. Forward to live Google Gemini REST API in image mode
     const geminiResult = await callLiveGemini({
       apiKey: geminiApiKey,
+      billableModels: project.selectedModelIds.filter((id) => projectModelPrice(project, id)),
       prompt,
       mode: "image",
     });
@@ -107,48 +104,23 @@ export async function POST(req: Request) {
       topupUrl: check.topupUrl,
     });
 
-    const finalHeaders: Record<string, string> = {
-      ...headers,
-      ...(geminiResult.imageOutputTokens > 0
-        ? {
-            "X-RailKit-Image-Output-Tokens": String(
-              geminiResult.imageOutputTokens
-            ),
-          }
-        : {}),
-    };
-
+    // End users see what they spent, not PixelMint's costs or margin — those
+    // are in the RailKit dashboard (Usage).
+    void headers;
     return gatewayJson(
       {
         ok: true,
-        mode: "image",
-        responseText: geminiResult.text,
         imageDataUrl: geminiResult.imageDataUrl,
-        imageOutputTokens: geminiResult.imageOutputTokens,
-        modelUsed: geminiResult.modelUsed,
-        usage: {
-          inputTokens: geminiResult.inputTokens,
-          outputTokens: geminiResult.outputTokens,
-          imageOutputTokens: geminiResult.imageOutputTokens,
-          totalTokens: geminiResult.inputTokens + geminiResult.outputTokens,
-        },
-        billing: {
-          providerCostUsd: telemetry.providerCostUsd,
-          billedUsd: telemetry.billedUsd,
-          marginUsd: telemetry.marginUsd,
-          marginPercent: telemetry.marginPercent,
-          creditsDeducted: telemetry.creditsDeducted,
-          remainingCredits: telemetry.remainingCredits,
-          stripeMeterEventId: telemetry.stripeMeterEventId,
-          stripeNote: telemetry.stripeNote,
-          latencyMs: telemetry.latencyMs,
-        },
-        rawGeminiUsage: geminiResult.rawGeminiUsage,
-        headers: finalHeaders,
+        caption: geminiResult.text || null,
+        creditsUsed: telemetry.creditsDeducted,
+        remainingCredits: telemetry.remainingCredits,
       },
-      { status: 200, headers: finalHeaders }
+      { status: 200 }
     );
   } catch (err) {
+    if (err instanceof UnknownModelError) {
+      return gatewayJson({ error: "model_not_priced", message: err.message }, { status: 400 });
+    }
     const message =
       err instanceof Error ? err.message : "Live Gemini proxy request failed.";
     return gatewayJson(

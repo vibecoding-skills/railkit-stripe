@@ -1,21 +1,21 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
 import {
+  AlertCircle,
+  ArrowLeft,
   ArrowRight,
+  Check,
   CheckCircle2,
   Copy,
-  Check,
-  ExternalLink,
-  Globe,
-  KeyRound,
+  Info,
   Loader2,
-  ShieldCheck,
-  Sparkles,
-  Zap,
+  Lock,
+  RotateCw,
+  X,
 } from "lucide-react";
-import { computeModelRateCard } from "@/lib/models";
-import type { Project, ProjectCustomer, RegionCode } from "@/lib/types";
+import type { CreditPack, Project, ProjectCustomer, RegionCode } from "@/lib/types";
+import { getRemainingCredits } from "@/lib/credits";
 
 interface HostedPortalProps {
   project: Project;
@@ -23,26 +23,156 @@ interface HostedPortalProps {
   initialEmail?: string;
   initialSessionId?: string;
   initialCanceled?: boolean;
+  /** Validated `?return=` URL (empty if absent or not allowed). Sent to checkout. */
+  returnUrl?: string;
+  /** Where "Continue to <site>" points: the validated return URL or the website. */
+  continueUrl?: string;
 }
 
-interface VerifiedReceipt {
-  packName: string;
-  creditsGrantedNow: number;
+interface VerifyResponse {
+  verified?: boolean;
+  alreadyFulfilled?: boolean;
+  packName?: string;
+  creditsGrantedNow?: number;
   amountPaid?: number;
   currency?: string;
-  creditGrantId?: string | null;
-  subscriptionId?: string | null;
-  customer: ProjectCustomer;
+  customer?: ProjectCustomer;
+  error?: string;
+  message?: string;
 }
 
-function formatTokenCount(tokens: number): string {
-  if (tokens >= 1_000_000) {
-    return `~${(tokens / 1_000_000).toFixed(1)}M`;
+interface BalanceResponse {
+  remainingCredits: number;
+}
+
+interface Receipt {
+  packName: string;
+  creditsAdded: number;
+  amountLabel: string | null;
+  newBalance: number;
+  licenseKey: string;
+  email: string;
+  userId: string;
+}
+
+type Phase = "purchase" | "verifying" | "verify-error" | "success";
+type CurrencyCode = "USD" | "EUR" | "INR";
+
+const VERIFY_INTERVAL_MS = 2000;
+const VERIFY_MAX_ATTEMPTS = 10;
+
+const REGIONS: Array<{ code: RegionCode; currency: CurrencyCode; label: string }> = [
+  { code: "US", currency: "USD", label: "USD" },
+  { code: "EU", currency: "EUR", label: "EUR" },
+  { code: "IN", currency: "INR", label: "INR" },
+];
+
+const LOCALE_BY_CURRENCY: Record<CurrencyCode, string> = {
+  USD: "en-US",
+  EUR: "en-US",
+  INR: "en-IN",
+};
+
+const numberFormat = new Intl.NumberFormat("en-US");
+
+function formatCredits(value: number): string {
+  return numberFormat.format(value);
+}
+
+function formatMoney(amount: number, currency: string): string {
+  const code = currency.toUpperCase();
+  const locale = LOCALE_BY_CURRENCY[code as CurrencyCode] ?? "en-US";
+  const digits = Number.isInteger(amount) ? 0 : 2;
+  try {
+    return new Intl.NumberFormat(locale, {
+      style: "currency",
+      currency: code,
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits,
+    }).format(amount);
+  } catch {
+    return `${code} ${amount.toFixed(digits)}`;
   }
-  if (tokens >= 1_000) {
-    return `~${Math.round(tokens / 1_000).toLocaleString()}K`;
+}
+
+function packPrice(
+  pack: CreditPack,
+  region: RegionCode,
+  discountPercent: number
+): { amount: number; currency: CurrencyCode; original?: number } {
+  if (region === "EU") return { amount: pack.priceEur, currency: "EUR" };
+  if (region === "IN") {
+    const amount = Math.round(pack.priceInr * (1 - discountPercent / 100));
+    return {
+      amount,
+      currency: "INR",
+      original: discountPercent > 0 ? pack.priceInr : undefined,
+    };
   }
-  return `~${Math.round(tokens).toLocaleString()}`;
+  return { amount: pack.priceUsd, currency: "USD" };
+}
+
+function regionForCurrency(currency: string): RegionCode {
+  const c = currency.toLowerCase();
+  return c === "eur" ? "EU" : c === "inr" ? "IN" : "US";
+}
+
+function buildReceipt(project: Project, data: VerifyResponse, customer: ProjectCustomer): Receipt {
+  const packName = data.packName ?? "Credit pack";
+  let amountLabel: string | null = null;
+  if (typeof data.amountPaid === "number" && data.currency) {
+    amountLabel = formatMoney(data.amountPaid, data.currency);
+  } else {
+    // Re-opened receipt (already fulfilled): the API omits the amount, so show
+    // the pack's list price in the buyer's currency instead.
+    const pack = project.packs.find((p) => p.name === packName);
+    if (pack) {
+      const price = packPrice(
+        pack,
+        regionForCurrency(customer.currency),
+        project.geoPppDiscountPercent
+      );
+      amountLabel = formatMoney(price.amount, price.currency);
+    }
+  }
+  return {
+    packName,
+    creditsAdded: data.creditsGrantedNow ?? 0,
+    amountLabel,
+    newBalance: getRemainingCredits(customer),
+    licenseKey: customer.licenseKey,
+    email: customer.email,
+    userId: customer.externalUserId,
+  };
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function BrandMark({ project, size = "md" }: { project: Project; size?: "md" | "lg" }) {
+  const [failed, setFailed] = useState(!project.faviconUrl);
+  const box = size === "lg" ? "h-12 w-12 rounded-xl" : "h-10 w-10 rounded-lg";
+  if (failed) {
+    return (
+      <span
+        aria-hidden="true"
+        className={`${box} inline-flex shrink-0 items-center justify-center bg-slate-900 text-base font-semibold text-white`}
+      >
+        {project.name.trim().charAt(0).toUpperCase() || "?"}
+      </span>
+    );
+  }
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={project.faviconUrl}
+      alt=""
+      aria-hidden="true"
+      onError={() => setFailed(true)}
+      className={`${box} shrink-0 border border-slate-200 bg-white object-contain p-1.5`}
+    />
+  );
 }
 
 export default function HostedPortal({
@@ -51,500 +181,503 @@ export default function HostedPortal({
   initialEmail = "",
   initialSessionId = "",
   initialCanceled = false,
+  returnUrl = "",
+  continueUrl,
 }: HostedPortalProps) {
-  const [region, setRegion] = useState<RegionCode>("US");
-  const [userId, setUserId] = useState(initialUserId || "user_123");
-  const [email, setEmail] = useState(initialEmail || "");
-  const [balance, setBalance] = useState<{
-    remainingCredits: number;
-    creditsGranted: number;
-    creditsUsed: number;
-  } | null>(null);
-  const [checkingOutPackId, setCheckingOutPackId] = useState<string | null>(
-    null
-  );
-  const [verifying, setVerifying] = useState(Boolean(initialSessionId));
-  const [receipt, setReceipt] = useState<VerifiedReceipt | null>(null);
-  const [error, setError] = useState<string | null>(
-    initialCanceled ? "Checkout was canceled. You can try again anytime." : null
-  );
-  const [copiedKey, setCopiedKey] = useState(false);
+  const continueHref = continueUrl || project.websiteUrl;
+  const emailInputId = useId();
+  const emailHintId = useId();
 
-  const primaryRateCards = useMemo(
-    () =>
-      project.selectedModelIds
-        .slice(0, 2)
-        .map((id) =>
-          computeModelRateCard(
-            id,
-            project.targetMarginPercent,
-            project.creditPriceUsd
-          )
-        ),
-    [project.selectedModelIds, project.targetMarginPercent, project.creditPriceUsd]
+  const [phase, setPhase] = useState<Phase>(initialSessionId ? "verifying" : "purchase");
+  const [region, setRegion] = useState<RegionCode>("US");
+  const [selectedPackId, setSelectedPackId] = useState<string>(
+    project.packs[1]?.id ?? project.packs[0]?.id ?? ""
   );
+  // After a Stripe redirect the buyer is resolved from the session.
+  const [userId, setUserId] = useState(initialSessionId ? "" : initialUserId.trim());
+  const [knownEmail, setKnownEmail] = useState(initialEmail.trim());
+  const [email, setEmail] = useState(initialEmail.trim());
+  const [balance, setBalance] = useState<number | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [checkoutError, setCheckoutError] = useState<string | null>(null);
+  const [showCanceled, setShowCanceled] = useState(initialCanceled);
+  const [verifyNonce, setVerifyNonce] = useState(0);
+  const [verifyError, setVerifyError] = useState<{ title: string; message: string } | null>(null);
+  const [receipt, setReceipt] = useState<Receipt | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  const creditUnit = project.creditUnitName || "credits";
+  const selectedPack = project.packs.find((p) => p.id === selectedPackId) ?? project.packs[0];
+  const selectedPrice = selectedPack
+    ? packPrice(selectedPack, region, project.geoPppDiscountPercent)
+    : null;
+  const emailRequired = !userId;
 
   const fetchBalance = useCallback(
     async (uid: string) => {
-      if (!uid.trim()) return;
       try {
         const res = await fetch(
           `/api/v1/balance?projectSlug=${encodeURIComponent(
             project.slug
-          )}&userId=${encodeURIComponent(uid.trim())}`
+          )}&userId=${encodeURIComponent(uid)}`,
+          { cache: "no-store" }
         );
-        if (res.ok) {
-          const data = (await res.json()) as {
-            remainingCredits: number;
-            creditsGranted: number;
-            creditsUsed: number;
-          };
-          setBalance(data);
-        }
+        if (!res.ok) return;
+        const data = (await res.json()) as BalanceResponse;
+        if (typeof data.remainingCredits === "number") setBalance(data.remainingCredits);
       } catch {
-        // Ignore transient balance fetch error
+        // Balance is informational only; ignore transient failures.
       }
     },
     [project.slug]
   );
 
   useEffect(() => {
-    fetchBalance(userId);
+    if (userId) void fetchBalance(userId);
   }, [fetchBalance, userId]);
 
+  // Confirm the Stripe Checkout session. The API is idempotent: reloading the
+  // receipt never grants credits twice. 202 means "not paid yet" -> poll.
   useEffect(() => {
     if (!initialSessionId) return;
     let active = true;
     (async () => {
-      setVerifying(true);
-      setError(null);
-      try {
-        const res = await fetch(
-          `/api/checkout/verify?session_id=${encodeURIComponent(
-            initialSessionId
-          )}`
-        );
-        const data = await res.json();
-        if (!active) return;
-        if (res.ok && data.verified) {
-          setReceipt(data as VerifiedReceipt);
-          if (data.customer?.externalUserId) {
-            setUserId(data.customer.externalUserId);
-            setEmail(data.customer.email || "");
-            setBalance({
-              remainingCredits: Math.max(
-                0,
-                data.customer.creditsGranted - data.customer.creditsUsed
-              ),
-              creditsGranted: data.customer.creditsGranted,
-              creditsUsed: data.customer.creditsUsed,
-            });
+      for (let attempt = 0; attempt < VERIFY_MAX_ATTEMPTS; attempt++) {
+        try {
+          const res = await fetch(
+            `/api/checkout/verify?session_id=${encodeURIComponent(initialSessionId)}`,
+            { cache: "no-store" }
+          );
+          const data = (await res.json().catch(() => ({}))) as VerifyResponse;
+          if (!active) return;
+          if (res.ok && data.verified && data.customer) {
+            setReceipt(buildReceipt(project, data, data.customer));
+            setPhase("success");
+            return;
           }
-        } else {
-          setError(data.error || data.message || "Could not verify payment.");
+          if (res.status !== 202) {
+            setVerifyError({
+              title: "We couldn't confirm your payment",
+              message:
+                "If you were charged, your credits will be added once the payment is confirmed. Try again, or contact the website's support with your receipt email.",
+            });
+            setPhase("verify-error");
+            return;
+          }
+        } catch {
+          if (!active) return;
+          // Network hiccup: keep retrying.
         }
-      } catch {
-        if (active) setError("Failed to verify Stripe Checkout session.");
-      } finally {
-        if (active) setVerifying(false);
+        await sleep(VERIFY_INTERVAL_MS);
+        if (!active) return;
       }
+      setVerifyError({
+        title: "We're still confirming your payment",
+        message:
+          "This is taking longer than usual. If you completed checkout, your credits will be added shortly.",
+      });
+      setPhase("verify-error");
     })();
     return () => {
       active = false;
     };
-  }, [initialSessionId]);
+  }, [initialSessionId, verifyNonce, project]);
 
-  async function handleCheckout(packId: string) {
-    setError(null);
-    setCheckingOutPackId(packId);
+  function retryVerify() {
+    setVerifyError(null);
+    setPhase("verifying");
+    setVerifyNonce((n) => n + 1);
+  }
+
+  function startNewPurchase() {
+    if (receipt) {
+      setUserId(receipt.userId);
+      setKnownEmail(receipt.email);
+      setEmail(receipt.email);
+      setBalance(receipt.newBalance);
+    }
+    setCheckoutError(null);
+    setShowCanceled(false);
+    setPhase("purchase");
+    const params = new URLSearchParams();
+    const uid = receipt?.userId || userId;
+    if (uid) params.set("user", uid);
+    if (returnUrl) params.set("return", returnUrl);
+    const qs = params.toString();
+    window.history.replaceState(null, "", `${window.location.pathname}${qs ? `?${qs}` : ""}`);
+  }
+
+  async function handleCheckout(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!selectedPack) return;
+    const trimmedEmail = email.trim();
+    if (emailRequired && !trimmedEmail) {
+      setCheckoutError("Enter your email to continue.");
+      return;
+    }
+    setCheckoutError(null);
+    setSubmitting(true);
     try {
       const res = await fetch("/api/v1/checkout", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           projectSlug: project.slug,
-          packId,
+          packId: selectedPack.id,
           region,
-          userId: userId.trim() || "user_123",
-          email: email.trim() || undefined,
+          userId: userId || trimmedEmail,
+          email: trimmedEmail || undefined,
+          returnUrl: returnUrl || undefined,
         }),
       });
-      const data = await res.json();
+      const data = (await res.json().catch(() => ({}))) as { url?: string; error?: string };
       if (!res.ok || !data.url) {
-        setError(data.error || "Failed to start Stripe Checkout.");
-        setCheckingOutPackId(null);
+        setCheckoutError("We couldn't start checkout. Please try again in a moment.");
+        setSubmitting(false);
         return;
       }
-      window.location.href = data.url;
+      window.location.assign(data.url);
     } catch {
-      setError("Network error launching Stripe Checkout.");
-      setCheckingOutPackId(null);
+      setCheckoutError("Network error. Check your connection and try again.");
+      setSubmitting(false);
     }
   }
 
-  function formatPackPrice(pack: Project["packs"][number]) {
-    if (region === "EU") {
-      return { main: `€${pack.priceEur.toFixed(2)}`, sub: "EUR · EU Export" };
+  async function copyLicense(key: string) {
+    try {
+      await navigator.clipboard.writeText(key);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      setCopied(false);
     }
-    if (region === "IN") {
-      const discounted = Math.round(
-        pack.priceInr * (1 - project.geoPppDiscountPercent / 100)
-      );
-      return {
-        main: `₹${discounted.toLocaleString("en-IN")}`,
-        sub: `INR · ${project.geoPppDiscountPercent}% Geo-PPP applied (was ₹${pack.priceInr.toLocaleString("en-IN")})`,
-      };
-    }
-    const usdFormatted = Number.isInteger(pack.priceUsd)
-      ? pack.priceUsd.toFixed(0)
-      : pack.priceUsd.toFixed(2);
-    return { main: `$${usdFormatted}`, sub: "USD · US Export" };
   }
 
-  function copyLicense(key: string) {
-    navigator.clipboard.writeText(key);
-    setCopiedKey(true);
-    setTimeout(() => setCopiedKey(false), 1800);
-  }
+  const discount = project.geoPppDiscountPercent;
 
   return (
-    <div className="min-h-screen rk-ambient-bg text-slate-100">
-      <div className="mx-auto max-w-5xl px-4 py-10 sm:px-6 lg:px-8">
-        {/* Branded Header */}
-        <header className="flex flex-col gap-5 border-b border-slate-800/80 pb-8 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-4">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={project.faviconUrl}
-              alt={project.name}
-              className="h-12 w-12 rounded-xl border border-slate-700/80 bg-slate-900 p-1.5"
-            />
-            <div>
-              <div className="flex items-center gap-2.5">
-                <h1 className="text-2xl font-semibold tracking-tight text-white">
-                  {project.name}
-                </h1>
-                <a
-                  href={project.websiteUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 rounded-full border border-slate-800 bg-slate-900/80 px-2.5 py-0.5 text-xs text-slate-400 transition hover:border-slate-700 hover:text-slate-200"
-                >
-                  {project.domain}
-                  <ExternalLink className="h-3 w-3" />
-                </a>
-              </div>
-              <p className="mt-1 max-w-xl text-sm text-slate-400">
-                {project.description}
-              </p>
-            </div>
+    <div className="min-h-screen bg-slate-50 font-sans text-slate-900 antialiased">
+      <main className="mx-auto flex min-h-screen w-full max-w-lg flex-col px-4 py-8 sm:py-14">
+        {/* Merchant header */}
+        <header className="mb-6 flex items-center gap-3">
+          <BrandMark project={project} />
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-base font-semibold leading-tight">{project.name}</p>
+            <p className="truncate text-sm text-slate-500">{project.domain}</p>
           </div>
-
-          {/* Region / Currency Selector */}
-          <div className="inline-flex items-center rounded-xl border border-slate-800 bg-slate-900/90 p-1">
-            {(
-              [
-                { code: "US", label: "US · USD" },
-                { code: "EU", label: "EU · EUR" },
-                {
-                  code: "IN",
-                  label: `IN · INR (-${project.geoPppDiscountPercent}%)`,
-                },
-              ] as Array<{ code: RegionCode; label: string }>
-            ).map((opt) => (
-              <button
-                key={opt.code}
-                type="button"
-                onClick={() => setRegion(opt.code)}
-                className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${
-                  region === opt.code
-                    ? "bg-indigo-500/20 text-indigo-200 ring-1 ring-indigo-500/40"
-                    : "text-slate-400 hover:text-slate-200"
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
+          {phase === "purchase" && (
+            <a
+              href={continueHref}
+              className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-sm text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
+            >
+              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+              Back
+            </a>
+          )}
         </header>
 
-        {/* Verifying Spinner */}
-        {verifying && (
-          <div className="mt-6 flex items-center gap-3 rounded-xl border border-indigo-500/30 bg-indigo-500/10 px-4 py-3 text-sm text-indigo-200">
-            <Loader2 className="h-4 w-4 animate-spin" />
-            Verifying Stripe payment and issuing {project.creditUnitName}...
-          </div>
-        )}
-
-        {/* Error Banner */}
-        {error && (
-          <div className="mt-6 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
-            {error}
-          </div>
-        )}
-
-        {/* Verified Payment Receipt */}
-        {receipt && (
-          <div className="mt-6 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-6 rk-animate-in">
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-              <div className="flex items-start gap-3">
-                <CheckCircle2 className="mt-0.5 h-6 w-6 shrink-0 text-emerald-400" />
-                <div>
-                  <h2 className="text-base font-semibold text-white">
-                    Payment Verified — +{receipt.creditsGrantedNow.toLocaleString()}{" "}
-                    {project.creditUnitName} Credited
-                  </h2>
-                  <p className="mt-1 text-sm text-emerald-200/80">
-                    {receipt.packName} pack fulfilled for{" "}
-                    <span className="font-mono text-emerald-100">
-                      {receipt.customer.externalUserId}
-                    </span>
-                    {receipt.amountPaid !== undefined && receipt.currency
-                      ? ` · Paid ${receipt.currency} ${receipt.amountPaid.toFixed(2)}`
-                      : ""}
-                  </p>
-                </div>
-              </div>
-              <div className="rounded-xl border border-emerald-500/30 bg-slate-950/60 px-4 py-2.5 text-right">
-                <div className="text-[11px] uppercase tracking-wider text-emerald-300/80">
-                  Active Balance
-                </div>
-                <div className="font-mono text-xl font-bold text-white tabular-nums">
-                  {Math.max(
-                    0,
-                    receipt.customer.creditsGranted -
-                      receipt.customer.creditsUsed
-                  ).toLocaleString()}{" "}
-                  <span className="text-xs font-normal text-emerald-300">
-                    {project.creditUnitName}
-                  </span>
-                </div>
-              </div>
+        <section className="rounded-2xl border border-slate-200 bg-white shadow-sm">
+          {phase === "verifying" && (
+            <div className="flex flex-col items-center px-6 py-14 text-center" role="status" aria-live="polite">
+              <Loader2 className="h-8 w-8 animate-spin text-indigo-600" aria-hidden="true" />
+              <h1 className="mt-4 text-lg font-semibold">Confirming your payment…</h1>
+              <p className="mt-1 text-sm text-slate-600">This usually takes a few seconds. Please don&apos;t close this page.</p>
             </div>
+          )}
 
-            <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-emerald-500/20 pt-4 text-xs">
-              <div className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-950/80 px-3 py-1.5">
-                <KeyRound className="h-3.5 w-3.5 text-indigo-400" />
-                <span className="text-slate-400">License Key:</span>
-                <code className="font-mono text-slate-100">
-                  {receipt.customer.licenseKey}
-                </code>
+          {phase === "verify-error" && (
+            <div className="flex flex-col items-center px-6 py-12 text-center" role="alert">
+              <span className="flex h-12 w-12 items-center justify-center rounded-full bg-amber-50">
+                <AlertCircle className="h-6 w-6 text-amber-600" aria-hidden="true" />
+              </span>
+              <h1 className="mt-4 text-lg font-semibold">{verifyError?.title ?? "Something went wrong"}</h1>
+              <p className="mt-1 max-w-sm text-sm text-slate-600">{verifyError?.message}</p>
+              <div className="mt-6 flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
                 <button
                   type="button"
-                  onClick={() => copyLicense(receipt.customer.licenseKey)}
-                  className="ml-1 text-slate-400 hover:text-white"
-                  title="Copy license key"
+                  onClick={retryVerify}
+                  className="inline-flex items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-indigo-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
                 >
-                  {copiedKey ? (
-                    <Check className="h-3.5 w-3.5 text-emerald-400" />
-                  ) : (
-                    <Copy className="h-3.5 w-3.5" />
-                  )}
+                  <RotateCw className="h-4 w-4" aria-hidden="true" />
+                  Try again
+                </button>
+                <a
+                  href={continueHref}
+                  className="inline-flex items-center justify-center rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-medium text-slate-700 transition hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
+                >
+                  Return to {project.name}
+                </a>
+              </div>
+            </div>
+          )}
+
+          {phase === "success" && receipt && (
+            <div className="px-6 py-8 sm:px-8">
+              <div className="flex flex-col items-center text-center" role="status" aria-live="polite">
+                <span className="flex h-12 w-12 items-center justify-center rounded-full bg-emerald-50">
+                  <CheckCircle2 className="h-7 w-7 text-emerald-600" aria-hidden="true" />
+                </span>
+                <h1 className="mt-4 text-xl font-semibold tracking-tight">Payment successful</h1>
+                <p className="mt-1 text-sm text-slate-600">
+                  {formatCredits(receipt.creditsAdded)} {creditUnit} have been added to your account.
+                </p>
+              </div>
+
+              <dl className="mt-7 divide-y divide-slate-100 rounded-xl border border-slate-200 text-sm">
+                <div className="flex items-center justify-between gap-4 px-4 py-3">
+                  <dt className="text-slate-600">{receipt.packName}</dt>
+                  <dd className="font-medium tabular-nums">+{formatCredits(receipt.creditsAdded)} {creditUnit}</dd>
+                </div>
+                {receipt.amountLabel && (
+                  <div className="flex items-center justify-between gap-4 px-4 py-3">
+                    <dt className="text-slate-600">Amount paid</dt>
+                    <dd className="font-medium tabular-nums">{receipt.amountLabel}</dd>
+                  </div>
+                )}
+                <div className="flex items-center justify-between gap-4 px-4 py-3">
+                  <dt className="text-slate-600">New balance</dt>
+                  <dd className="font-semibold tabular-nums">{formatCredits(receipt.newBalance)} {creditUnit}</dd>
+                </div>
+                {receipt.email && (
+                  <div className="flex items-center justify-between gap-4 px-4 py-3">
+                    <dt className="text-slate-600">Account</dt>
+                    <dd className="min-w-0 truncate font-medium">{receipt.email}</dd>
+                  </div>
+                )}
+              </dl>
+
+              {receipt.licenseKey && (
+                <div className="mt-5">
+                  <p className="text-sm font-medium text-slate-900">License key</p>
+                  <p className="mt-0.5 text-xs text-slate-500">Keep this private. You may need it to use your {creditUnit} with {project.name}.</p>
+                  <div className="mt-2 flex items-stretch overflow-hidden rounded-lg border border-slate-200 bg-slate-50">
+                    <code className="min-w-0 flex-1 select-all overflow-x-auto whitespace-nowrap px-3 py-2.5 font-mono text-xs text-slate-800 sm:text-sm">
+                      {receipt.licenseKey}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={() => copyLicense(receipt.licenseKey)}
+                      className="inline-flex shrink-0 items-center gap-1.5 border-l border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 transition hover:bg-slate-100 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-indigo-600"
+                      aria-label={copied ? "License key copied" : "Copy license key"}
+                    >
+                      {copied ? (
+                        <Check className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+                      ) : (
+                        <Copy className="h-4 w-4" aria-hidden="true" />
+                      )}
+                      <span aria-live="polite">{copied ? "Copied" : "Copy"}</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="mt-7 flex flex-col gap-2">
+                <a
+                  href={continueHref}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-3 text-sm font-semibold text-white transition hover:bg-indigo-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
+                >
+                  Continue to {project.name}
+                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                </a>
+                <button
+                  type="button"
+                  onClick={startNewPurchase}
+                  className="inline-flex w-full items-center justify-center rounded-lg px-4 py-2.5 text-sm font-medium text-slate-700 transition hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
+                >
+                  Buy more {creditUnit}
                 </button>
               </div>
-              {receipt.creditGrantId && (
-                <span className="rounded-lg border border-slate-800 bg-slate-950/60 px-2.5 py-1.5 font-mono text-slate-300">
-                  Grant: {receipt.creditGrantId}
-                </span>
-              )}
-              {receipt.subscriptionId && (
-                <span className="rounded-lg border border-slate-800 bg-slate-950/60 px-2.5 py-1.5 font-mono text-slate-300">
-                  Metered Sub: {receipt.subscriptionId}
-                </span>
-              )}
             </div>
-          </div>
-        )}
+          )}
 
-        {/* Account Identity & Live Balance Bar */}
-        <section className="mt-8 rounded-2xl border border-slate-800/90 rk-surface p-5">
-          <div className="grid gap-4 md:grid-cols-3 md:items-end">
-            <div>
-              <label className="block text-xs font-medium text-slate-400">
-                User ID (for API metering)
-              </label>
-              <input
-                type="text"
-                value={userId}
-                onChange={(e) => setUserId(e.target.value)}
-                placeholder="user_123"
-                className="mt-1.5 w-full rounded-lg border border-slate-800 bg-slate-950/80 px-3 py-2 font-mono text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-400">
-                Billing Email (optional)
-              </label>
-              <input
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder={`you@${project.domain}`}
-                className="mt-1.5 w-full rounded-lg border border-slate-800 bg-slate-950/80 px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
-              />
-            </div>
-            <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950/60 px-4 py-2.5">
-              <div>
-                <div className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
-                  Current Balance
-                </div>
-                <div className="mt-0.5 font-mono text-lg font-semibold text-white tabular-nums">
-                  {balance ? balance.remainingCredits.toLocaleString() : "0"}{" "}
-                  <span className="text-xs font-normal text-indigo-300">
-                    {project.creditUnitName}
+          {phase === "purchase" && (
+            <form onSubmit={handleCheckout} className="px-5 py-6 sm:px-8 sm:py-8">
+              <h1 className="text-xl font-semibold tracking-tight">Buy {creditUnit}</h1>
+              {project.description && (
+                <p className="mt-1 line-clamp-2 text-sm text-slate-600">{project.description}</p>
+              )}
+
+              {userId && (
+                <div className="mt-5 flex items-center justify-between rounded-lg bg-slate-50 px-4 py-3 text-sm">
+                  <span className="text-slate-600">Current balance</span>
+                  <span className="font-semibold tabular-nums">
+                    {balance === null ? (
+                      <span className="text-slate-400">—</span>
+                    ) : (
+                      `${formatCredits(balance)} ${creditUnit}`
+                    )}
                   </span>
                 </div>
-              </div>
-              <Zap className="h-5 w-5 text-indigo-400" />
-            </div>
-          </div>
-        </section>
+              )}
 
-        {/* 3 Credit Packs Grid */}
-        <section className="mt-8">
-          <div className="mb-4 flex items-center justify-between">
-            <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-300">
-              Select a {project.creditUnitName} Pack
-            </h2>
-            <span className="text-xs text-slate-400">
-              1,000 {project.creditUnitName} = $
-              {(project.creditPriceUsd * 1000).toFixed(2)} USD
-            </span>
-          </div>
-
-          <div className="grid gap-5 md:grid-cols-3">
-            {project.packs.map((pack, idx) => {
-              const price = formatPackPrice(pack);
-              const isPopular = idx === 1;
-              const isLoading = checkingOutPackId === pack.id;
-
-              return (
-                <div
-                  key={pack.id}
-                  className={`relative flex flex-col justify-between rounded-2xl border p-6 transition ${
-                    isPopular
-                      ? "border-indigo-500/60 bg-gradient-to-b from-indigo-950/40 to-slate-950/90 shadow-lg shadow-indigo-950/30"
-                      : "border-slate-800/90 rk-surface hover:border-slate-700"
-                  }`}
-                >
-                  {isPopular && (
-                    <span className="absolute -top-3 right-5 inline-flex items-center gap-1 rounded-full bg-indigo-500 px-2.5 py-0.5 text-[11px] font-semibold text-white">
-                      <Sparkles className="h-3 w-3" />
-                      Most Popular
-                    </span>
-                  )}
-
-                  <div>
-                    <div className="text-sm font-semibold text-white">
-                      {pack.name}
-                    </div>
-                    <div className="mt-3 flex items-baseline gap-1.5">
-                      <span className="font-mono text-3xl font-bold tracking-tight text-white tabular-nums">
-                        {price.main}
-                      </span>
-                      <span className="text-xs text-slate-400">one-time</span>
-                    </div>
-                    <div className="mt-1 text-xs text-slate-400">
-                      {price.sub}
-                    </div>
-
-                    <div className="mt-5 rounded-xl border border-slate-800/80 bg-slate-950/60 px-3.5 py-2.5">
-                      <div className="font-mono text-base font-semibold text-indigo-300 tabular-nums">
-                        {pack.credits.toLocaleString()} {project.creditUnitName}
-                      </div>
-                      <div className="mt-0.5 text-[11px] text-slate-400">
-                        Instant Stripe Credit Grant + Metered API Access
-                      </div>
-                    </div>
-
-                    {/* Transparent Token Breakdown */}
-                    <div className="mt-5 space-y-2 border-t border-slate-800/70 pt-4">
-                      <div className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
-                        What this buys
-                      </div>
-                      {primaryRateCards.map((rc) => {
-                        const inputTokens =
-                          rc.creditsPer1KInput > 0
-                            ? (pack.credits / rc.creditsPer1KInput) * 1000
-                            : 0;
-                        const outputTokens =
-                          rc.creditsPer1KOutput > 0
-                            ? (pack.credits / rc.creditsPer1KOutput) * 1000
-                            : 0;
-                        return (
-                          <div
-                            key={rc.modelId}
-                            className="text-xs text-slate-300"
-                          >
-                            <span className="font-medium text-white">
-                              {formatTokenCount(inputTokens)}
-                            </span>{" "}
-                            in /{" "}
-                            <span className="font-medium text-white">
-                              {formatTokenCount(outputTokens)}
-                            </span>{" "}
-                            out{" "}
-                            <span className="text-slate-400">
-                              ({rc.modelName})
-                            </span>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-
+              {showCanceled && (
+                <div className="mt-5 flex items-start gap-3 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700" role="status">
+                  <Info className="mt-0.5 h-4 w-4 shrink-0 text-slate-500" aria-hidden="true" />
+                  <p className="flex-1">Payment canceled — no charge was made.</p>
                   <button
                     type="button"
-                    disabled={checkingOutPackId !== null}
-                    onClick={() => handleCheckout(pack.id)}
-                    className={`mt-6 inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition disabled:opacity-60 ${
-                      isPopular
-                        ? "bg-indigo-500 text-white hover:bg-indigo-400"
-                        : "bg-slate-800 text-white hover:bg-slate-700"
-                    }`}
+                    onClick={() => setShowCanceled(false)}
+                    className="-m-1 rounded p-1 text-slate-500 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-indigo-600"
+                    aria-label="Dismiss"
                   >
-                    {isLoading ? (
-                      <>
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                        Redirecting to Stripe...
-                      </>
-                    ) : (
-                      <>
-                        Pay with Stripe
-                        <ArrowRight className="h-4 w-4" />
-                      </>
-                    )}
+                    <X className="h-4 w-4" aria-hidden="true" />
                   </button>
                 </div>
-              );
-            })}
-          </div>
+              )}
+
+              {/* Currency */}
+              <fieldset className="mt-6">
+                <legend className="text-sm font-medium text-slate-900">Currency</legend>
+                <div className="mt-2 grid grid-cols-3 gap-1 rounded-lg bg-slate-100 p-1">
+                  {REGIONS.map((opt) => (
+                    <label
+                      key={opt.code}
+                      className="relative flex cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 py-2 text-sm font-medium text-slate-600 transition hover:text-slate-900 has-[input:checked]:bg-white has-[input:checked]:text-slate-900 has-[input:checked]:shadow-sm has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-indigo-600"
+                    >
+                      <input
+                        type="radio"
+                        name="currency"
+                        value={opt.code}
+                        checked={region === opt.code}
+                        onChange={() => setRegion(opt.code)}
+                        className="sr-only"
+                      />
+                      {opt.label}
+                      {opt.code === "IN" && discount > 0 && (
+                        <span className="rounded bg-emerald-100 px-1 py-px text-[11px] font-semibold text-emerald-700">
+                          −{discount}%
+                        </span>
+                      )}
+                    </label>
+                  ))}
+                </div>
+                {region === "IN" && discount > 0 && (
+                  <p className="mt-2 text-xs text-emerald-700">
+                    Regional pricing for India: {discount}% off, applied automatically.
+                  </p>
+                )}
+              </fieldset>
+
+              {/* Packs */}
+              <fieldset className="mt-6">
+                <legend className="text-sm font-medium text-slate-900">Choose a pack</legend>
+                <div className="mt-2 space-y-2">
+                  {project.packs.map((pack, idx) => {
+                    const price = packPrice(pack, region, discount);
+                    const popular = idx === 1 && project.packs.length > 2;
+                    return (
+                      <label
+                        key={pack.id}
+                        className="flex cursor-pointer items-center gap-3 rounded-xl border border-slate-200 px-4 py-3.5 transition hover:border-slate-300 has-[input:checked]:border-indigo-600 has-[input:checked]:bg-indigo-50/40 has-[input:checked]:ring-1 has-[input:checked]:ring-indigo-600 has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-offset-2 has-[input:focus-visible]:outline-indigo-600"
+                      >
+                        <input
+                          type="radio"
+                          name="pack"
+                          value={pack.id}
+                          checked={selectedPackId === pack.id}
+                          onChange={() => setSelectedPackId(pack.id)}
+                          className="h-4 w-4 shrink-0 accent-indigo-600"
+                        />
+                        <span className="min-w-0 flex-1">
+                          <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                            <span className="text-sm font-semibold text-slate-900">{pack.name}</span>
+                            {popular && (
+                              <span className="rounded-full bg-indigo-100 px-2 py-px text-[11px] font-medium text-indigo-700">
+                                Most popular
+                              </span>
+                            )}
+                          </span>
+                          <span className="block text-sm text-slate-600 tabular-nums">
+                            {formatCredits(pack.credits)} {creditUnit}
+                          </span>
+                        </span>
+                        <span className="shrink-0 text-right">
+                          <span className="block text-base font-semibold tabular-nums">
+                            {formatMoney(price.amount, price.currency)}
+                          </span>
+                          {price.original !== undefined && (
+                            <span className="block text-xs text-slate-400 line-through tabular-nums">
+                              <span className="sr-only">Was </span>
+                              {formatMoney(price.original, price.currency)}
+                            </span>
+                          )}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </fieldset>
+
+              {/* Email */}
+              {!knownEmail && (
+                <div className="mt-6">
+                  <label htmlFor={emailInputId} className="block text-sm font-medium text-slate-900">
+                    Email{" "}
+                    {!emailRequired && <span className="font-normal text-slate-500">(optional)</span>}
+                  </label>
+                  <input
+                    id={emailInputId}
+                    type="email"
+                    autoComplete="email"
+                    inputMode="email"
+                    required={emailRequired}
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="you@example.com"
+                    aria-describedby={emailHintId}
+                    className="mt-2 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-600/20"
+                  />
+                  <p id={emailHintId} className="mt-1.5 text-xs text-slate-500">
+                    {emailRequired
+                      ? `Your ${creditUnit} and receipt are linked to this email.`
+                      : "We'll send your receipt here."}
+                  </p>
+                </div>
+              )}
+
+              {checkoutError && (
+                <div className="mt-5 flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800" role="alert">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                  <p>{checkoutError}</p>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={submitting || !selectedPack}
+                className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-3 text-sm font-semibold text-white transition hover:bg-indigo-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {submitting ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    Redirecting to secure checkout…
+                  </>
+                ) : (
+                  <>
+                    <Lock className="h-4 w-4" aria-hidden="true" />
+                    {selectedPrice ? `Pay ${formatMoney(selectedPrice.amount, selectedPrice.currency)}` : "Pay"}
+                  </>
+                )}
+              </button>
+              <p className="mt-3 text-center text-xs text-slate-500">
+                One-time payment. You&apos;ll complete it securely on Stripe.
+              </p>
+            </form>
+          )}
         </section>
 
-        {/* Compliance & Footer */}
-        <footer className="mt-10 flex flex-col items-center justify-between gap-3 border-t border-slate-800/70 pt-6 text-xs text-slate-500 sm:flex-row">
-          <div className="flex items-center gap-4">
-            <span className="inline-flex items-center gap-1.5 text-slate-400">
-              <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
-              Export-Compliant Global Checkout
-            </span>
-            <span className="inline-flex items-center gap-1.5 text-slate-400">
-              <Globe className="h-3.5 w-3.5 text-indigo-400" />
-              USD · EUR · INR (Geo-PPP)
-            </span>
-          </div>
-          <div>
+        <footer className="mt-auto pt-8 text-center text-xs text-slate-500">
+          <p className="inline-flex items-center gap-1.5">
+            <Lock className="h-3 w-3" aria-hidden="true" />
             Powered by{" "}
-            <a
-              href="/"
-              className="font-medium text-slate-300 hover:text-white"
-            >
+            <a href="/" className="font-medium text-slate-700 hover:text-slate-900 hover:underline">
               RailKit
-            </a>{" "}
-            · Payments processed by Stripe
-          </div>
+            </a>
+            <span aria-hidden="true">·</span>
+            Payments by Stripe
+          </p>
         </footer>
-      </div>
+      </main>
     </div>
   );
 }

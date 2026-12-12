@@ -15,9 +15,12 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "RailKit — AI-Native Monetization & Global Billing OS",
+  title: {
+    default: "RailKit — Usage billing for AI products",
+    template: "%s · RailKit",
+  },
   description:
-    "AI-Native Monetization, Real-Time Credit Gatekeeping, License Keys & Global Export-Safe Billing built natively on Stripe.",
+    "Sell AI usage as credits. RailKit prices your model costs, sets up Stripe billing, and gives you a drop-in checkout and metering API.",
 };
 
 export default function RootLayout({
@@ -28,9 +31,9 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`dark ${inter.variable} ${jetbrainsMono.variable}`}
+      className={`${inter.variable} ${jetbrainsMono.variable}`}
     >
-      <body className="min-h-screen bg-[#07090f] font-sans text-slate-100 antialiased selection:bg-indigo-500/30 selection:text-indigo-200">
+      <body className="min-h-screen bg-white font-sans text-zinc-900 antialiased selection:bg-indigo-100 selection:text-indigo-900">
         {children}
       </body>
     </html>

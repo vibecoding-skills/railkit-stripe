@@ -1,14 +1,11 @@
 import { NextResponse } from "next/server";
-import { requireAdmin } from "@/lib/adminAuth";
+import { authorizeCustomer } from "@/lib/auth";
 import { getStripe, isStripeConfigured, stripeDashboardUrl } from "@/lib/stripe";
-import { getCustomerById, readStore, upsertCustomer } from "@/lib/store";
+import { upsertCustomer } from "@/lib/store";
 
 export const maxDuration = 60;
 
 export async function POST(req: Request) {
-  const denied = requireAdmin(req);
-  if (denied) return denied;
-
   if (!isStripeConfigured()) {
     return NextResponse.json(
       { error: "STRIPE_SECRET_KEY is not configured." },
@@ -18,17 +15,9 @@ export async function POST(req: Request) {
 
   try {
     const body = (await req.json()) as { customerId?: string; days?: number };
-    const store = readStore();
-    const customer = body.customerId
-      ? getCustomerById(body.customerId)
-      : store.customers[0] || null;
-
-    if (!customer) {
-      return NextResponse.json(
-        { error: "No customer found to advance Test Clock." },
-        { status: 404 }
-      );
-    }
+    const auth = authorizeCustomer(req, body.customerId);
+    if ("error" in auth) return auth.error;
+    const customer = auth.customer;
 
     if (!customer.testClockId) {
       return NextResponse.json(
@@ -42,7 +31,24 @@ export async function POST(req: Request) {
     const currentClock = await stripe.testHelpers.testClocks.retrieve(
       customer.testClockId
     );
-    const targetTime = currentClock.frozen_time + days * 24 * 60 * 60;
+    let targetTime = currentClock.frozen_time + days * 24 * 60 * 60;
+
+    // "30 days" can land short of the billing date in 31-day months, which
+    // yields no invoice. Always cross the current period end (+2h so Stripe
+    // auto-finalizes the renewal invoice, which it does ~1h after creation).
+    if (customer.subscriptionId) {
+      try {
+        const sub = await stripe.subscriptions.retrieve(customer.subscriptionId);
+        const periodEnd =
+          sub.items?.data?.[0]?.current_period_end ??
+          (sub as unknown as { current_period_end?: number }).current_period_end;
+        if (periodEnd && periodEnd > currentClock.frozen_time) {
+          targetTime = Math.max(targetTime, periodEnd + 2 * 60 * 60);
+        }
+      } catch {
+        // fall back to the plain +N days advance
+      }
+    }
 
     await stripe.testHelpers.testClocks.advance(customer.testClockId, {
       frozen_time: targetTime,
@@ -66,8 +72,15 @@ export async function POST(req: Request) {
       limit: 5,
     });
 
-    // If clock is ready and newest invoice is still 'draft', wait 2s and retry once
-    if (clockStatus === "ready" && invoices.data[0]?.status === "draft") {
+    // If the newest invoice is still 'draft', finalize it ourselves (Stripe
+    // applies the credit grant and auto-pays) so one click yields a final invoice.
+    const newest = invoices.data[0];
+    if (clockStatus === "ready" && newest?.status === "draft" && newest.id) {
+      try {
+        await stripe.invoices.finalizeInvoice(newest.id);
+      } catch {
+        // already finalizing — fall through to refetch
+      }
       await new Promise((resolve) => setTimeout(resolve, 2000));
       invoices = await stripe.invoices.list({
         customer: customer.stripeCustomerId,

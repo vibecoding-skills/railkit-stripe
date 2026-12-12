@@ -1,9 +1,5 @@
-import {
-  buildStandardCreditPacks,
-  DEFAULT_CREDIT_PRICE_USD,
-  getModelById,
-} from "./models";
-import type { CreditPack } from "./types";
+import { modelName } from "./models";
+import { faviconPath } from "@/lib/favicon";
 
 export interface WebsiteMetadata {
   websiteUrl: string;
@@ -58,9 +54,7 @@ export async function fetchWebsiteMetadata(
     .replace(/^-+|-+$/g, "")
     .slice(0, 28) || "app";
   const fallbackName = titleCaseFromDomain(domain);
-  const faviconUrl = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(
-    domain
-  )}&sz=64`;
+  const faviconUrl = faviconPath(domain);
 
   let name = fallbackName;
   let description = `AI token credits and metered usage billing for ${domain}.`;
@@ -141,123 +135,71 @@ export async function fetchWebsiteMetadata(
   };
 }
 
-export interface RecommendedPricing {
-  creditUnitName: string;
-  creditPriceUsd: number;
-  packs: CreditPack[];
-  generatedBy: "gemini" | "deterministic";
+export interface RecommendedNaming {
+  creditUnitName: string | null;
+  packNames: string[] | null;
+  generatedBy: "gemini" | "none";
 }
 
-export async function recommendTokenPricing(
+/**
+ * Optional: ask Gemini for a credit unit name and pack names that fit the site.
+ * Prices never come from here — they come from the owner's inputs and live FX.
+ */
+export async function recommendNaming(
   siteMeta: WebsiteMetadata,
-  selectedModelIds: string[],
-  targetMarginPercent: number,
-  geoPppDiscountPercent = 40
-): Promise<RecommendedPricing> {
-  const standardPacks = buildStandardCreditPacks(
-    DEFAULT_CREDIT_PRICE_USD,
-    geoPppDiscountPercent
-  ).map((p) => ({
-    id: p.id,
-    name: p.name,
-    credits: p.credits,
-    priceUsd: p.priceUsd,
-    priceEur: p.priceEur,
-    priceGbp: p.priceGbp,
-    priceInr: p.priceInr,
-  }));
-
-  const fallback: RecommendedPricing = {
-    creditUnitName: "AI Credits",
-    creditPriceUsd: DEFAULT_CREDIT_PRICE_USD,
-    packs: standardPacks,
-    generatedBy: "deterministic",
-  };
-
+  selectedModelIds: string[]
+): Promise<RecommendedNaming> {
+  const none: RecommendedNaming = { creditUnitName: null, packNames: null, generatedBy: "none" };
   const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) return fallback;
-
-  const modelSummary = selectedModelIds
-    .map((id) => {
-      const m = getModelById(id);
-      return `${m.name} ($${m.inputCostPer1MUsd}/1M in, $${m.outputCostPer1MUsd}/1M out)`;
-    })
-    .join(", ");
+  if (!apiKey) return none;
 
   const prompt = [
-    `You are a SaaS AI pricing architect. Return ONLY valid JSON with no markdown fences.`,
+    "Return ONLY valid JSON with no markdown fences.",
     `Website: ${siteMeta.name} (${siteMeta.domain})`,
     `Description: ${siteMeta.description}`,
-    `AI Models: ${modelSummary}`,
-    `Target Gross Margin: ${targetMarginPercent}%`,
-    `Return JSON: { "creditUnitName": "<2-3 word credit unit name, e.g. AI Credits, Compute Credits, Token Credits>", "packNames": ["Starter", "Growth", "Scale"] }`,
+    `AI models used: ${selectedModelIds.map(modelName).join(", ")}`,
+    'Return JSON: { "creditUnitName": "<2-3 word name for the credits users buy>", "packNames": ["<small>", "<medium>", "<large>"] }',
   ].join("\n");
 
-  const candidates = ["gemini-3.1-flash-lite", "gemini-3.8-flash"];
-  for (const modelName of candidates) {
+  for (const model of ["gemini-3.1-flash-lite", "gemini-3.8-flash"]) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 3500);
     try {
       const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(
-          apiKey
-        )}`,
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           signal: controller.signal,
           body: JSON.stringify({
             contents: [{ parts: [{ text: prompt }] }],
-            generationConfig: {
-              temperature: 0.2,
-              responseMimeType: "application/json",
-            },
+            generationConfig: { temperature: 0.2, responseMimeType: "application/json" },
           }),
         }
       );
-
       if (!res.ok) continue;
       const payload = (await res.json()) as {
-        candidates?: Array<{
-          content?: { parts?: Array<{ text?: string }> };
-        }>;
+        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
       };
       const text = payload.candidates?.[0]?.content?.parts?.[0]?.text;
       if (!text) continue;
-
-      const parsed = JSON.parse(text) as {
-        creditUnitName?: string;
-        packNames?: string[];
-      };
-
-      const unitName =
-        typeof parsed.creditUnitName === "string" &&
-        parsed.creditUnitName.trim().length >= 3
+      const parsed = JSON.parse(text) as { creditUnitName?: unknown; packNames?: unknown };
+      const unit =
+        typeof parsed.creditUnitName === "string" && parsed.creditUnitName.trim().length >= 3
           ? parsed.creditUnitName.trim().slice(0, 32)
-          : fallback.creditUnitName;
-
-      const packs = standardPacks.map((pack, idx) => ({
-        ...pack,
-        name:
-          Array.isArray(parsed.packNames) &&
-          typeof parsed.packNames[idx] === "string" &&
-          parsed.packNames[idx].trim().length >= 2
-            ? parsed.packNames[idx].trim().slice(0, 24)
-            : pack.name,
-      }));
-
-      return {
-        creditUnitName: unitName,
-        creditPriceUsd: DEFAULT_CREDIT_PRICE_USD,
-        packs,
-        generatedBy: "gemini",
-      };
+          : null;
+      const names =
+        Array.isArray(parsed.packNames) &&
+        parsed.packNames.length >= 3 &&
+        parsed.packNames.every((n) => typeof n === "string" && n.trim().length >= 2)
+          ? (parsed.packNames as string[]).slice(0, 3).map((n) => n.trim().slice(0, 24))
+          : null;
+      return { creditUnitName: unit, packNames: names, generatedBy: "gemini" };
     } catch {
-      // Try next candidate or deterministic fallback
+      // try the next model
     } finally {
       clearTimeout(timeout);
     }
   }
-
-  return fallback;
+  return none;
 }

@@ -7,6 +7,7 @@ import {
   upsertCustomer,
 } from "@/lib/store";
 import type { ProjectCustomer, RegionCode } from "@/lib/types";
+import { pingFromBrowser } from "@/lib/installPing";
 
 const REGION_DEFAULTS: Record<
   RegionCode,
@@ -82,6 +83,7 @@ export async function POST(req: Request) {
 
     const projectSlug = (body.projectSlug || "").trim();
     const project = getProjectBySlug(projectSlug);
+    if (project) pingFromBrowser(req, project);
     if (!project) {
       return corsJson(
         { error: "Project not found. Onboard a website first." },
@@ -111,7 +113,8 @@ export async function POST(req: Request) {
         : externalUserId.includes("@")
           ? externalUserId
           : `${externalUserId.replace(/[^a-zA-Z0-9._-]/g, "") || "user"}@${project.domain}`;
-    const buyerName = body.name?.trim() || regionConfig.defaultName;
+    // Real buyers enter their own name and billing address in Stripe Checkout.
+    const buyerName = body.name?.trim() || "";
 
     const stripe = getStripe();
     const appUrl = getAppUrl(req);
@@ -131,9 +134,8 @@ export async function POST(req: Request) {
 
       // 2. Create Stripe Customer with India RBI/FEMA export-safe non-IN address for USD/EUR
       const stripeCustomer = await stripe.customers.create({
-        name: buyerName,
+        ...(buyerName ? { name: buyerName } : {}),
         email,
-        address: regionConfig.address,
         test_clock: testClock.id,
         metadata: {
           railkit_project_id: project.id,
@@ -149,7 +151,7 @@ export async function POST(req: Request) {
         projectId: project.id,
         externalUserId,
         email,
-        name: buyerName,
+        name: buyerName || email,
         region,
         currency: regionConfig.currency,
         stripeCustomerId: stripeCustomer.id,
@@ -166,11 +168,13 @@ export async function POST(req: Request) {
       upsertCustomer(customer);
     }
 
-    const baseReturnUrl =
-      body.returnUrl && /^https?:\/\//i.test(body.returnUrl)
-        ? body.returnUrl
-        : `${appUrl}/p/${encodeURIComponent(project.slug)}`;
-    const sep = baseReturnUrl.includes("?") ? "&" : "?";
+    // Payment always lands on RailKit's receipt page (which verifies the session
+    // and grants credits); it then offers a link back to the customer's site.
+    const returnTo =
+      body.returnUrl && /^https?:\/\//i.test(body.returnUrl) ? body.returnUrl : "";
+    const receiptUrl = `${appUrl}/p/${encodeURIComponent(project.slug)}?${
+      returnTo ? `return=${encodeURIComponent(returnTo)}&` : ""
+    }`;
 
     const exportDescription = `${project.name} — ${pack.name} Pack (${pack.credits.toLocaleString()} ${project.creditUnitName}) — AI Software Export Service (${project.domain})`;
 
@@ -214,8 +218,8 @@ export async function POST(req: Request) {
         railkit_credits: String(pack.credits),
         railkit_region: region,
       },
-      success_url: `${baseReturnUrl}${sep}session_id={CHECKOUT_SESSION_ID}`,
-      cancel_url: `${baseReturnUrl}${sep}canceled=1`,
+      success_url: `${receiptUrl}session_id={CHECKOUT_SESSION_ID}`,
+      cancel_url: returnTo || `${receiptUrl}canceled=1&user=${encodeURIComponent(externalUserId)}`,
     });
 
     return corsJson({

@@ -2,9 +2,10 @@ import type { Metadata } from "next";
 import PixelMintClient from "@/components/PixelMintClient";
 
 export const metadata: Metadata = {
-  title: "PixelMint Studio — AI Image Generation",
+  // Absolute: opt out of the root layout title template (PixelMint is its own brand).
+  title: { absolute: "PixelMint — AI image studio" },
   description:
-    "Create studio-grade visuals with Gemini 3.1 Flash-Lite Image, metered in real time by RailKit & Stripe.",
+    "Describe any scene and PixelMint turns it into a high-quality AI image in seconds. Photoreal, illustration, 3D and poster styles.",
 };
 
 export default function PixelMintPage() {

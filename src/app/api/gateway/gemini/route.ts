@@ -8,6 +8,8 @@ import {
 } from "@/lib/gateway";
 import { getProjectByApiKey } from "@/lib/store";
 import { getAppUrl } from "@/lib/stripe";
+import { pingFromServer } from "@/lib/installPing";
+import { projectModelPrice, UnknownModelError } from "@/lib/models";
 
 export const dynamic = "force-dynamic";
 
@@ -47,6 +49,7 @@ export async function POST(req: Request) {
   }
 
   const project = getProjectByApiKey(apiKey);
+  if (project) pingFromServer(project);
   if (!project) {
     return gatewayJson(
       {
@@ -104,6 +107,7 @@ export async function POST(req: Request) {
     // 3. Forward to live Google Gemini REST API
     const geminiResult = await callLiveGemini({
       apiKey: geminiApiKey,
+      billableModels: project.selectedModelIds.filter((id) => projectModelPrice(project, id)),
       model: requestedModel,
       prompt,
       mode,
@@ -163,6 +167,9 @@ export async function POST(req: Request) {
       { status: 200, headers: finalHeaders }
     );
   } catch (err) {
+    if (err instanceof UnknownModelError) {
+      return gatewayJson({ error: "model_not_priced", message: err.message }, { status: 400 });
+    }
     const message =
       err instanceof Error ? err.message : "Live Gemini proxy request failed.";
     return gatewayJson(

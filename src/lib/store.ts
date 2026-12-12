@@ -6,7 +6,10 @@ import type {
   ProjectCustomer,
   RailKitStore,
   UsageLog,
+  User,
 } from "./types";
+import { getRemainingCredits } from "@/lib/credits";
+import { normalizeFaviconUrl } from "@/lib/favicon";
 
 const DATA_DIR =
   process.env.DATA_DIR ||
@@ -17,6 +20,7 @@ const DATA_FILE = path.join(DATA_DIR, "railkit-v2.json");
 
 function createInitialStore(): RailKitStore {
   return {
+    users: [],
     projects: [],
     customers: [],
     usageLogs: [],
@@ -42,12 +46,19 @@ export function readStore(): RailKitStore {
     const raw = fs.readFileSync(DATA_FILE, "utf8");
     const parsed = JSON.parse(raw) as Partial<RailKitStore>;
     return {
-      projects: Array.isArray(parsed.projects) ? parsed.projects : [],
+      users: Array.isArray(parsed.users) ? parsed.users : [],
+      projects: Array.isArray(parsed.projects)
+        ? parsed.projects.map((p) => ({
+            ...p,
+            faviconUrl: normalizeFaviconUrl(p.faviconUrl, p.domain),
+          }))
+        : [],
       customers: Array.isArray(parsed.customers) ? parsed.customers : [],
       usageLogs: Array.isArray(parsed.usageLogs) ? parsed.usageLogs : [],
       processedSessions: Array.isArray(parsed.processedSessions)
         ? parsed.processedSessions
         : [],
+      fxRates: parsed.fxRates,
       updatedAt: parsed.updatedAt ?? new Date().toISOString(),
     };
   } catch {
@@ -271,11 +282,11 @@ export function atomicDeductCustomerCredits(
       allowed: false,
       reason: "CUSTOMER_NOT_FOUND",
       remainingCredits: 0,
-      latencyMs: Number(Math.max(0.3, performance.now() - start).toFixed(2)),
+      latencyMs: Number((performance.now() - start).toFixed(2)),
     };
   }
 
-  const remaining = Math.max(0, customer.creditsGranted - customer.creditsUsed);
+  const remaining = getRemainingCredits(customer);
 
   if (customer.status === "revoked") {
     return {
@@ -283,7 +294,7 @@ export function atomicDeductCustomerCredits(
       reason: "CUSTOMER_REVOKED",
       remainingCredits: remaining,
       customer,
-      latencyMs: Number(Math.max(0.3, performance.now() - start).toFixed(2)),
+      latencyMs: Number((performance.now() - start).toFixed(2)),
     };
   }
 
@@ -293,7 +304,7 @@ export function atomicDeductCustomerCredits(
       reason: "INSUFFICIENT_CREDITS",
       remainingCredits: remaining,
       customer,
-      latencyMs: Number(Math.max(0.3, performance.now() - start).toFixed(2)),
+      latencyMs: Number((performance.now() - start).toFixed(2)),
     };
   }
 
@@ -313,7 +324,7 @@ export function atomicDeductCustomerCredits(
 
   return {
     allowed: true,
-    remainingCredits: Math.max(0, customer.creditsGranted - customer.creditsUsed),
+    remainingCredits: getRemainingCredits(customer),
     customer,
     latencyMs,
   };
@@ -355,6 +366,81 @@ export function settleCustomerCredits(
 
   return {
     customer,
-    remainingCredits: Math.max(0, customer.creditsGranted - customer.creditsUsed),
+    remainingCredits: getRemainingCredits(customer),
   };
+}
+
+// ── Accounts ────────────────────────────────────────────────────────────────
+
+export function getUserByEmail(email: string): User | null {
+  const needle = email.trim().toLowerCase();
+  return readStore().users.find((u) => u.email === needle) ?? null;
+}
+
+export function getUserById(id: string): User | null {
+  return readStore().users.find((u) => u.id === id) ?? null;
+}
+
+export function createUser(user: User): User {
+  const store = readStore();
+  if (store.users.some((u) => u.email === user.email)) {
+    throw new Error("An account with this email already exists.");
+  }
+  store.users.push(user);
+  writeStore(store);
+  return user;
+}
+
+export function listProjectsForOwner(ownerId: string | null): Project[] {
+  const projects = readStore().projects;
+  // null = platform operator: sees every website
+  return ownerId === null
+    ? projects
+    : projects.filter((p) => p.ownerId === ownerId);
+}
+
+// ── Installation tracking ───────────────────────────────────────────────────
+
+const HEARTBEAT_WRITE_INTERVAL_MS = 5 * 60 * 1000;
+
+/**
+ * Records that a customer's website called RailKit. Throttled so the shared
+ * JSON store is written at most once every few minutes per project.
+ */
+export function recordInstallationPing(
+  projectId: string,
+  kind: "browser" | "server",
+  origin?: string
+): void {
+  const store = readStore();
+  const project = store.projects.find((p) => p.id === projectId);
+  if (!project) return;
+  const inst = { ...(project.installation ?? {}) };
+  const now = Date.now();
+  if (kind === "browser") {
+    const last = inst.lastSeenAt ? Date.parse(inst.lastSeenAt) : 0;
+    if (now - last < HEARTBEAT_WRITE_INTERVAL_MS && inst.lastSeenOrigin === origin) {
+      return;
+    }
+    inst.lastSeenAt = new Date(now).toISOString();
+    if (origin) inst.lastSeenOrigin = origin;
+  } else {
+    const last = inst.lastApiCallAt ? Date.parse(inst.lastApiCallAt) : 0;
+    if (now - last < HEARTBEAT_WRITE_INTERVAL_MS) return;
+    inst.lastApiCallAt = new Date(now).toISOString();
+  }
+  project.installation = inst;
+  writeStore(store);
+}
+
+export function updateInstallation(
+  projectId: string,
+  patch: Partial<NonNullable<Project["installation"]>>
+): Project | null {
+  const store = readStore();
+  const project = store.projects.find((p) => p.id === projectId);
+  if (!project) return null;
+  project.installation = { ...(project.installation ?? {}), ...patch };
+  writeStore(store);
+  return project;
 }

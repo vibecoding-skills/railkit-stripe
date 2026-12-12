@@ -1,12 +1,8 @@
 import { NextResponse } from "next/server";
-import { requireAdmin } from "@/lib/adminAuth";
+import { authorizeCustomer } from "@/lib/auth";
 import { getAppUrl, getStripe, isStripeConfigured } from "@/lib/stripe";
-import { getCustomerById, readStore } from "@/lib/store";
 
 export async function POST(req: Request) {
-  const denied = requireAdmin(req);
-  if (denied) return denied;
-
   if (!isStripeConfigured()) {
     return NextResponse.json(
       { error: "STRIPE_SECRET_KEY is not configured." },
@@ -19,21 +15,17 @@ export async function POST(req: Request) {
       customerId?: string;
       returnPath?: string;
     };
-    const store = readStore();
-    const customer = body.customerId
-      ? getCustomerById(body.customerId)
-      : store.customers[0] || null;
-
-    if (!customer) {
-      return NextResponse.json(
-        { error: "No customer found to open Billing Portal." },
-        { status: 404 }
-      );
-    }
+    const auth = authorizeCustomer(req, body.customerId);
+    if ("error" in auth) return auth.error;
+    const customer = auth.customer;
 
     const stripe = getStripe();
     const appUrl = getAppUrl(req);
-    const returnUrl = `${appUrl}${body.returnPath || "/"}`;
+    const returnPath =
+      typeof body.returnPath === "string" && body.returnPath.startsWith("/") && !body.returnPath.startsWith("//")
+        ? body.returnPath
+        : "/dashboard";
+    const returnUrl = `${appUrl}${returnPath}`;
 
     const portalSession = await stripe.billingPortal.sessions.create({
       customer: customer.stripeCustomerId,

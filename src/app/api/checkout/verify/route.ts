@@ -8,6 +8,7 @@ import {
   markSessionProcessed,
   upsertCustomer,
 } from "@/lib/store";
+import { creditsToMinor, paymentToUsd, projectRates } from "@/lib/fx";
 
 export const dynamic = "force-dynamic";
 
@@ -87,20 +88,13 @@ export async function GET(req: Request) {
       "usd"
     ).toLowerCase();
     const amountPaidMajor = (session.amount_total || 0) / 100;
-    const paidUsd =
-      currency === "usd"
-        ? amountPaidMajor
-        : currency === "eur"
-          ? Number((amountPaidMajor / 0.92).toFixed(2))
-          : Number((amountPaidMajor / 84).toFixed(2));
+    const rates = projectRates(project);
+    const paidUsd = await paymentToUsd(amountPaidMajor, currency, rates);
 
     // 1. Issue Stripe Paid Credit Grant towards metered usage
-    const grantMinorValue =
-      currency === "inr"
-        ? Math.round(creditsToGrant * 8.4)
-        : currency === "eur"
-          ? Math.round(creditsToGrant * 0.092)
-          : Math.round(creditsToGrant * 0.1);
+    // Credit grant worth exactly the credits bought, in the customer's currency,
+    // at the same rates as this website's metered price.
+    const grantMinorValue = creditsToMinor(creditsToGrant, project.creditPriceUsd, currency, rates);
 
     let creditGrantId: string | null = null;
     try {
@@ -112,7 +106,7 @@ export async function GET(req: Request) {
         amount: {
           type: "monetary",
           monetary: {
-            value: Math.max(100, grantMinorValue),
+            value: grantMinorValue,
             currency,
           },
         },

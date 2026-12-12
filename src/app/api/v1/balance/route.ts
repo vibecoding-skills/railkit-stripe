@@ -5,6 +5,8 @@ import {
   getProjectByApiKey,
   getProjectBySlug,
 } from "@/lib/store";
+import { getRemainingCredits } from "@/lib/credits";
+import { pingFromBrowser, pingFromServer } from "@/lib/installPing";
 
 export const dynamic = "force-dynamic";
 
@@ -24,6 +26,11 @@ export async function GET(req: Request) {
       ? getProjectBySlug(projectSlug)
       : null;
 
+  if (project) {
+    if (apiKey) pingFromServer(project);
+    else pingFromBrowser(req, project);
+  }
+
   if (!project) {
     return corsJson(
       {
@@ -42,7 +49,7 @@ export async function GET(req: Request) {
   const customer = userId ? findProjectCustomer(project.id, userId) : null;
   const creditsGranted = customer?.creditsGranted ?? 0;
   const creditsUsed = customer?.creditsUsed ?? 0;
-  const remainingCredits = Math.max(0, creditsGranted - creditsUsed);
+  const remainingCredits = customer ? getRemainingCredits(customer) : 0;
 
   return corsJson({
     project: {
@@ -50,7 +57,10 @@ export async function GET(req: Request) {
       name: project.name,
       domain: project.domain,
       description: project.description,
-      faviconUrl: project.faviconUrl,
+      // Absolute so the embed widget can render it on third-party sites
+      faviconUrl: project.faviconUrl.startsWith("/")
+        ? `${appUrl}${project.faviconUrl}`
+        : project.faviconUrl,
       creditUnitName: project.creditUnitName,
       creditPriceUsd: project.creditPriceUsd,
       geoPppDiscountPercent: project.geoPppDiscountPercent,

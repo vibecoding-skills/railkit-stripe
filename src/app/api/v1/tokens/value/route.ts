@@ -1,5 +1,5 @@
 import { corsJson, corsOptions, extractApiKey } from "@/lib/cors";
-import { valueTokens } from "@/lib/models";
+import { projectModelPrice, UnknownModelError, valueTokens } from "@/lib/models";
 import { getProjectByApiKey, getProjectBySlug } from "@/lib/store";
 
 export async function OPTIONS() {
@@ -23,23 +23,38 @@ export async function POST(req: Request) {
         ? getProjectBySlug(body.projectSlug)
         : null;
 
+    if (!project) {
+      return corsJson(
+        { error: "project_not_found", message: "Provide x-api-key or a valid projectSlug." },
+        { status: 404 }
+      );
+    }
+    const modelId = body.modelId?.trim() || "";
+    const price = modelId ? projectModelPrice(project, modelId) : null;
+    if (!price) {
+      return corsJson(
+        { error: "model_not_priced", message: new UnknownModelError(modelId || "(none)").message },
+        { status: 400 }
+      );
+    }
     const targetMarginPercent =
       typeof body.targetMarginPercent === "number"
         ? body.targetMarginPercent
-        : project?.targetMarginPercent ?? 75;
-    const creditPriceUsd = project?.creditPriceUsd ?? 0.001;
+        : project.targetMarginPercent;
+    const creditPriceUsd = project.creditPriceUsd;
 
     const result = valueTokens({
-      modelId: body.modelId || project?.selectedModelIds[0] || "gemini-3.1-flash-lite",
+      modelId,
       inputTokens: Number(body.inputTokens) || 0,
       outputTokens: Number(body.outputTokens) || 0,
       targetMarginPercent,
       creditPriceUsd,
+      price,
     });
 
     return corsJson({
-      projectSlug: project?.slug ?? null,
-      creditUnitName: project?.creditUnitName ?? "AI Credits",
+      projectSlug: project.slug,
+      creditUnitName: project.creditUnitName,
       creditPriceUsd,
       ...result,
     });

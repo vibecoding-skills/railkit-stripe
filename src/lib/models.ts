@@ -8,6 +8,11 @@ export interface AIModelSpec {
   tier: "fast" | "balanced" | "flagship";
 }
 
+/**
+ * Providers' published list prices, used only to pre-fill a website's price
+ * table. Owners can edit them (Pricing tab); billing always uses the website's
+ * own `modelPrices` when set.
+ */
 export const AI_MODELS: AIModelSpec[] = [
   {
     id: "gemini-3.1-flash-lite",
@@ -65,21 +70,52 @@ export const AI_MODELS: AIModelSpec[] = [
   },
 ];
 
-export const DEFAULT_CREDIT_PRICE_USD = 0.001; // $0.001 per credit = 1,000 credits per $1
+/** Suggested defaults shown in the "Add website" form; the owner can change them. */
+export const SUGGESTED_CREDIT_PRICE_USD = 0.001; // 1,000 credits per $1
+export const SUGGESTED_PACK_PRICES_USD = [10, 49, 199];
+export const PACK_NAMES = ["Starter", "Growth", "Scale"];
 export const DEFAULT_MODEL_IDS = [
   "gemini-3.1-flash-lite-image",
   "gemini-3.1-flash-lite",
   "gpt-4o-mini",
 ];
 
-export function getModelById(modelId: string): AIModelSpec {
-  const found = AI_MODELS.find((m) => m.id === modelId);
-  if (found) return found;
-  if (modelId.toLowerCase().includes("image")) {
-    const imgModel = AI_MODELS.find((m) => m.id === "gemini-3.1-flash-lite-image");
-    if (imgModel) return imgModel;
+export interface ModelPrice {
+  inputPer1MUsd: number;
+  outputPer1MUsd: number;
+}
+
+export class UnknownModelError extends Error {
+  constructor(public modelId: string) {
+    super(
+      `Model "${modelId}" has no price set for this website. Add it under Pricing in the RailKit dashboard.`
+    );
   }
-  return AI_MODELS[0];
+}
+
+export function findModel(modelId: string): AIModelSpec | undefined {
+  return AI_MODELS.find((m) => m.id === modelId);
+}
+
+export function modelName(modelId: string): string {
+  return findModel(modelId)?.name ?? modelId;
+}
+
+export function listPrice(modelId: string): ModelPrice | null {
+  const m = findModel(modelId);
+  return m ? { inputPer1MUsd: m.inputCostPer1MUsd, outputPer1MUsd: m.outputCostPer1MUsd } : null;
+}
+
+/**
+ * The price a website pays for a model: its own override, else the provider
+ * list price — but only for models the website has enabled. Null = not billable.
+ */
+export function projectModelPrice(
+  project: { selectedModelIds: string[]; modelPrices?: Record<string, ModelPrice> },
+  modelId: string
+): ModelPrice | null {
+  if (!project.selectedModelIds.includes(modelId)) return null;
+  return project.modelPrices?.[modelId] ?? listPrice(modelId);
 }
 
 export interface TokenValuationInput {
@@ -87,13 +123,13 @@ export interface TokenValuationInput {
   inputTokens: number;
   outputTokens: number;
   targetMarginPercent: number;
-  creditPriceUsd?: number;
+  creditPriceUsd: number;
+  price: ModelPrice;
 }
 
 export interface TokenValuationResult {
   modelId: string;
   modelName: string;
-  provider: string;
   inputTokens: number;
   outputTokens: number;
   providerCostUsd: number;
@@ -108,34 +144,30 @@ export function valueTokens({
   inputTokens,
   outputTokens,
   targetMarginPercent,
-  creditPriceUsd = DEFAULT_CREDIT_PRICE_USD,
+  creditPriceUsd,
+  price,
 }: TokenValuationInput): TokenValuationResult {
-  const model = getModelById(modelId);
+  if (!(creditPriceUsd > 0)) throw new Error("Credit price must be greater than zero.");
   const safeIn = Math.max(0, Math.floor(Number(inputTokens) || 0));
   const safeOut = Math.max(0, Math.floor(Number(outputTokens) || 0));
-  const clampedMargin = Math.max(5, Math.min(95, Number(targetMarginPercent) || 75));
-  const safeCreditPrice = creditPriceUsd > 0 ? creditPriceUsd : DEFAULT_CREDIT_PRICE_USD;
+  const margin = Math.max(5, Math.min(95, Number(targetMarginPercent)));
 
   const providerCostUsd =
-    (safeIn / 1_000_000) * model.inputCostPer1MUsd +
-    (safeOut / 1_000_000) * model.outputCostPer1MUsd;
-
-  const rawBilledUsd = providerCostUsd / (1 - clampedMargin / 100);
-  const creditsRequired = Math.max(1, Math.ceil(rawBilledUsd / safeCreditPrice));
-  const billedUsd = creditsRequired * safeCreditPrice;
+    (safeIn / 1_000_000) * price.inputPer1MUsd + (safeOut / 1_000_000) * price.outputPer1MUsd;
+  const rawBilledUsd = providerCostUsd / (1 - margin / 100);
+  const creditsRequired = Math.max(1, Math.ceil(rawBilledUsd / creditPriceUsd));
+  const billedUsd = creditsRequired * creditPriceUsd;
   const marginUsd = billedUsd - providerCostUsd;
-  const marginPercent = billedUsd > 0 ? (marginUsd / billedUsd) * 100 : clampedMargin;
 
   return {
-    modelId: model.id,
-    modelName: model.name,
-    provider: model.provider,
+    modelId,
+    modelName: modelName(modelId),
     inputTokens: safeIn,
     outputTokens: safeOut,
     providerCostUsd: Number(providerCostUsd.toFixed(6)),
     billedUsd: Number(billedUsd.toFixed(6)),
     marginUsd: Number(marginUsd.toFixed(6)),
-    marginPercent: Number(marginPercent.toFixed(1)),
+    marginPercent: Number((billedUsd > 0 ? (marginUsd / billedUsd) * 100 : 0).toFixed(1)),
     creditsRequired,
   };
 }
@@ -143,74 +175,46 @@ export function valueTokens({
 export interface ModelRateCard {
   modelId: string;
   modelName: string;
-  provider: string;
-  tier: AIModelSpec["tier"];
-  providerInputPer1MUsd: number;
-  providerOutputPer1MUsd: number;
-  billedPer1MInputUsd: number;
-  billedPer1MOutputUsd: number;
+  inputPer1MUsd: number;
+  outputPer1MUsd: number;
   creditsPer1KInput: number;
   creditsPer1KOutput: number;
-  targetMarginPercent: number;
 }
 
 export function computeModelRateCard(
   modelId: string,
+  price: ModelPrice,
   targetMarginPercent: number,
-  creditPriceUsd = DEFAULT_CREDIT_PRICE_USD
+  creditPriceUsd: number
 ): ModelRateCard {
-  const model = getModelById(modelId);
-  const clampedMargin = Math.max(5, Math.min(95, Number(targetMarginPercent) || 75));
-  const safeCreditPrice = creditPriceUsd > 0 ? creditPriceUsd : DEFAULT_CREDIT_PRICE_USD;
-  const multiplier = 1 / (1 - clampedMargin / 100);
-
-  const billedPer1MInputUsd = model.inputCostPer1MUsd * multiplier;
-  const billedPer1MOutputUsd = model.outputCostPer1MUsd * multiplier;
-
-  const creditsPer1KInput = Number(
-    (billedPer1MInputUsd / 1000 / safeCreditPrice).toFixed(3)
-  );
-  const creditsPer1KOutput = Number(
-    (billedPer1MOutputUsd / 1000 / safeCreditPrice).toFixed(3)
-  );
-
+  const multiplier = 1 / (1 - Math.max(5, Math.min(95, targetMarginPercent)) / 100);
+  const per1K = (per1M: number) => Number(((per1M * multiplier) / 1000 / creditPriceUsd).toFixed(3));
   return {
-    modelId: model.id,
-    modelName: model.name,
-    provider: model.provider,
-    tier: model.tier,
-    providerInputPer1MUsd: model.inputCostPer1MUsd,
-    providerOutputPer1MUsd: model.outputCostPer1MUsd,
-    billedPer1MInputUsd: Number(billedPer1MInputUsd.toFixed(4)),
-    billedPer1MOutputUsd: Number(billedPer1MOutputUsd.toFixed(4)),
-    creditsPer1KInput,
-    creditsPer1KOutput,
-    targetMarginPercent: clampedMargin,
+    modelId,
+    modelName: modelName(modelId),
+    inputPer1MUsd: price.inputPer1MUsd,
+    outputPer1MUsd: price.outputPer1MUsd,
+    creditsPer1KInput: per1K(price.inputPer1MUsd),
+    creditsPer1KOutput: per1K(price.outputPer1MUsd),
   };
 }
 
-export function buildStandardCreditPacks(
-  creditPriceUsd = DEFAULT_CREDIT_PRICE_USD,
-  geoPppDiscountPercent = 40
+/** Credit packs priced in USD and converted to EUR/GBP/INR at the given rates. */
+export function buildCreditPacks(
+  packPricesUsd: number[],
+  creditPriceUsd: number,
+  rates: { EUR: number; GBP: number; INR: number },
+  geoPppDiscountPercent: number
 ) {
-  const safeCreditPrice = creditPriceUsd > 0 ? creditPriceUsd : DEFAULT_CREDIT_PRICE_USD;
-  const pppFactor = 1 - Math.max(0, Math.min(70, geoPppDiscountPercent)) / 100;
-
-  const tiers = [
-    { id: "starter", name: "Starter", priceUsd: 10 },
-    { id: "growth", name: "Growth", priceUsd: 49 },
-    { id: "scale", name: "Scale", priceUsd: 199 },
-  ];
-
-  return tiers.map((tier) => ({
-    id: tier.id,
-    name: tier.name,
-    credits: Math.round(tier.priceUsd / safeCreditPrice),
-    priceUsd: tier.priceUsd,
-    priceEur: Number((tier.priceUsd * 0.92).toFixed(2)),
-    priceGbp: Number((tier.priceUsd * 0.79).toFixed(2)),
-    // INR list price in Stripe (Geo-PPP coupon applies at checkout for India)
-    priceInr: Math.round(tier.priceUsd * 84),
-    priceInrAfterPpp: Math.round(tier.priceUsd * 84 * pppFactor),
+  const ppp = 1 - Math.max(0, Math.min(70, geoPppDiscountPercent)) / 100;
+  return packPricesUsd.map((priceUsd, i) => ({
+    id: ["starter", "growth", "scale"][i] ?? `pack_${i + 1}`,
+    name: PACK_NAMES[i] ?? `Pack ${i + 1}`,
+    credits: Math.round(priceUsd / creditPriceUsd),
+    priceUsd,
+    priceEur: Number((priceUsd * rates.EUR).toFixed(2)),
+    priceGbp: Number((priceUsd * rates.GBP).toFixed(2)),
+    priceInr: Math.round(priceUsd * rates.INR),
+    priceInrAfterPpp: Math.round(priceUsd * rates.INR * ppp),
   }));
 }

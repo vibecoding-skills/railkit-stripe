@@ -1,120 +1,92 @@
 import { NextResponse } from "next/server";
-import {
-  isAdminProtected,
-  isAdminRequest,
-  maskApiKey,
-  requireAdmin,
-} from "@/lib/adminAuth";
+import { canAccessProject, forbidden, getViewer, unauthorized } from "@/lib/auth";
 import { AI_MODELS } from "@/lib/models";
-import {
-  deleteProjectBySlug,
-  getProjectBySlug,
-  updateProjectBySlug,
-} from "@/lib/store";
-import type { CreditPack } from "@/lib/types";
+import type { ModelPrice } from "@/lib/types";
+import { projectForViewer } from "@/lib/projectView";
+import { deleteProjectBySlug, getProjectBySlug, updateProjectBySlug } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
 
-export async function GET(
-  req: Request,
-  context: { params: Promise<{ slug: string }> }
-) {
-  const { slug } = await context.params;
+type Ctx = { params: Promise<{ slug: string }> };
+
+async function authorize(req: Request, ctx: Ctx) {
+  const viewer = getViewer(req);
+  if (!viewer) return { error: unauthorized() } as const;
+  const { slug } = await ctx.params;
   const project = getProjectBySlug(slug);
-  if (!project) {
-    return NextResponse.json({ error: "Project not found." }, { status: 404 });
-  }
-  const isAdmin = isAdminRequest(req);
-  return NextResponse.json({
-    project: {
-      ...project,
-      apiKey: isAdmin ? project.apiKey : "",
-      apiKeyMasked: maskApiKey(project.apiKey),
-    },
-    isAdmin,
-    adminProtected: isAdminProtected(),
-  });
+  if (!project || !canAccessProject(viewer, project)) return { error: forbidden() } as const;
+  return { viewer, project } as const;
 }
 
-export async function PATCH(
-  req: Request,
-  context: { params: Promise<{ slug: string }> }
-) {
-  const denied = requireAdmin(req);
-  if (denied) return denied;
+export async function GET(req: Request, ctx: Ctx) {
+  const auth = await authorize(req, ctx);
+  if ("error" in auth) return auth.error;
+  return NextResponse.json({ project: projectForViewer(auth.project, auth.viewer) });
+}
 
-  const { slug } = await context.params;
+export async function PATCH(req: Request, ctx: Ctx) {
+  const auth = await authorize(req, ctx);
+  if ("error" in auth) return auth.error;
+
+  let body: {
+    name?: unknown;
+    description?: unknown;
+    targetMarginPercent?: unknown;
+    selectedModelIds?: unknown;
+    creditUnitName?: unknown;
+    geoPppDiscountPercent?: unknown;
+    modelPrices?: unknown;
+  };
   try {
-    const body = (await req.json()) as {
-      targetMarginPercent?: number;
-      selectedModelIds?: string[];
-      creditUnitName?: string;
-      packs?: CreditPack[];
-    };
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid request." }, { status: 400 });
+  }
 
-    const validModels = new Set(AI_MODELS.map((m) => m.id));
-
-    const updated = updateProjectBySlug(slug, (project) => {
-      const next = { ...project };
-
-      if (typeof body.targetMarginPercent === "number") {
-        next.targetMarginPercent = Math.max(
-          10,
-          Math.min(92, Math.round(body.targetMarginPercent))
-        );
-      }
-
-      if (Array.isArray(body.selectedModelIds)) {
-        const filtered = body.selectedModelIds.filter((id) =>
-          validModels.has(id)
-        );
-        if (filtered.length > 0) {
-          next.selectedModelIds = filtered;
+  const validModels = new Set(AI_MODELS.map((m) => m.id));
+  const updated = updateProjectBySlug(auth.project.slug, (project) => {
+    const next = { ...project };
+    if (typeof body.name === "string" && body.name.trim()) {
+      next.name = body.name.trim().slice(0, 60);
+    }
+    if (typeof body.description === "string") {
+      next.description = body.description.trim().slice(0, 200);
+    }
+    if (typeof body.targetMarginPercent === "number") {
+      next.targetMarginPercent = Math.max(10, Math.min(92, Math.round(body.targetMarginPercent)));
+    }
+    if (body.modelPrices && typeof body.modelPrices === "object") {
+      const next_prices: Record<string, ModelPrice> = { ...(project.modelPrices ?? {}) };
+      for (const [id, raw] of Object.entries(body.modelPrices as Record<string, unknown>)) {
+        if (!validModels.has(id) || !raw || typeof raw !== "object") continue;
+        const r = raw as { inputPer1MUsd?: unknown; outputPer1MUsd?: unknown };
+        const inP = Number(r.inputPer1MUsd);
+        const outP = Number(r.outputPer1MUsd);
+        if (inP >= 0 && outP >= 0 && inP < 10000 && outP < 10000) {
+          next_prices[id] = { inputPer1MUsd: inP, outputPer1MUsd: outP };
         }
       }
-
-      if (typeof body.creditUnitName === "string" && body.creditUnitName.trim()) {
-        next.creditUnitName = body.creditUnitName.trim().slice(0, 32);
-      }
-
-      if (Array.isArray(body.packs) && body.packs.length > 0) {
-        next.packs = body.packs.map((pack, idx) => ({
-          ...(project.packs[idx] ?? {}),
-          ...pack,
-        }));
-      }
-
-      return next;
-    });
-
-    if (!updated) {
-      return NextResponse.json({ error: "Project not found." }, { status: 404 });
+      next.modelPrices = next_prices;
     }
+    if (Array.isArray(body.selectedModelIds)) {
+      const filtered = body.selectedModelIds.filter(
+        (id): id is string => typeof id === "string" && validModels.has(id)
+      );
+      if (filtered.length > 0) next.selectedModelIds = filtered;
+    }
+    if (typeof body.creditUnitName === "string" && body.creditUnitName.trim()) {
+      next.creditUnitName = body.creditUnitName.trim().slice(0, 32);
+    }
+    return next;
+  });
 
-    return NextResponse.json({
-      project: {
-        ...updated,
-        apiKeyMasked: maskApiKey(updated.apiKey),
-      },
-    });
-  } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "Failed to update project";
-    return NextResponse.json({ error: message }, { status: 500 });
-  }
+  if (!updated) return forbidden();
+  return NextResponse.json({ project: projectForViewer(updated, auth.viewer) });
 }
 
-export async function DELETE(
-  req: Request,
-  context: { params: Promise<{ slug: string }> }
-) {
-  const denied = requireAdmin(req);
-  if (denied) return denied;
-
-  const { slug } = await context.params;
-  const deleted = deleteProjectBySlug(slug);
-  if (!deleted) {
-    return NextResponse.json({ error: "Project not found." }, { status: 404 });
-  }
-  return NextResponse.json({ deleted: true, slug });
+export async function DELETE(req: Request, ctx: Ctx) {
+  const auth = await authorize(req, ctx);
+  if ("error" in auth) return auth.error;
+  deleteProjectBySlug(auth.project.slug);
+  return NextResponse.json({ deleted: true, slug: auth.project.slug });
 }

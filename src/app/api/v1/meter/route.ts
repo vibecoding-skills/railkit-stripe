@@ -1,12 +1,13 @@
 import crypto from "crypto";
 import { corsJson, corsOptions, extractApiKey } from "@/lib/cors";
-import { valueTokens } from "@/lib/models";
+import { projectModelPrice, UnknownModelError, valueTokens } from "@/lib/models";
 import { getAppUrl, getStripe, isStripeConfigured } from "@/lib/stripe";
 import {
   appendUsageLog,
   atomicDeductCustomerCredits,
   getProjectByApiKey,
 } from "@/lib/store";
+import { pingFromServer } from "@/lib/installPing";
 
 export async function OPTIONS() {
   return corsOptions();
@@ -25,6 +26,7 @@ export async function POST(req: Request) {
   }
 
   const project = getProjectByApiKey(apiKey);
+  if (project) pingFromServer(project);
   if (!project) {
     return corsJson(
       {
@@ -52,20 +54,31 @@ export async function POST(req: Request) {
       );
     }
 
-    const modelId =
-      body.modelId?.trim() ||
-      project.selectedModelIds[0] ||
-      "gemini-3.1-flash-lite";
+    const modelId = body.modelId?.trim() || "";
+    const price = modelId ? projectModelPrice(project, modelId) : null;
+    if (!price) {
+      return corsJson(
+        {
+          error: "model_not_priced",
+          message: modelId
+            ? new UnknownModelError(modelId).message
+            : "Provide modelId — the model this request used.",
+          pricedModels: project.selectedModelIds,
+        },
+        { status: 400 }
+      );
+    }
     const inputTokens = Math.max(0, Math.floor(Number(body.inputTokens) || 0));
     const outputTokens = Math.max(0, Math.floor(Number(body.outputTokens) || 0));
 
-    // 1. Value tokens in <1ms
+    // 1. Value tokens at this website's own prices
     const valuation = valueTokens({
       modelId,
       inputTokens,
       outputTokens,
       targetMarginPercent: project.targetMarginPercent,
       creditPriceUsd: project.creditPriceUsd,
+      price,
     });
 
     const appUrl = getAppUrl(req);

@@ -9,6 +9,8 @@ import {
   upsertCustomer,
 } from "@/lib/store";
 import type { ProjectCustomer, RegionCode } from "@/lib/types";
+import { getRemainingCredits } from "@/lib/credits";
+import { creditsToMinor, projectRates } from "@/lib/fx";
 
 export const dynamic = "force-dynamic";
 
@@ -57,12 +59,44 @@ export async function POST(req: Request) {
         );
       }
 
-      customer.creditsGranted = customer.creditsUsed;
+      // Revoke the remaining balance without rewriting purchase history.
+      customer.creditsRevoked =
+        (customer.creditsRevoked ?? 0) + getRemainingCredits(customer);
+
+      // Keep Stripe in sync: void the customer's still-active credit grants so
+      // the invoice preview no longer shows credit that RailKit has revoked.
+      let voidedGrants = 0;
+      if (
+        isStripeConfigured() &&
+        customer.stripeCustomerId &&
+        !customer.stripeCustomerId.startsWith("cus_local_")
+      ) {
+        try {
+          const stripe = getStripe();
+          const grants = await stripe.billing.creditGrants.list({
+            customer: customer.stripeCustomerId,
+            limit: 100,
+          });
+          for (const g of grants.data) {
+            if (g.voided_at) continue;
+            if (g.expires_at && g.expires_at * 1000 <= Date.now()) continue;
+            try {
+              await stripe.billing.creditGrants.voidGrant(g.id);
+              voidedGrants += 1;
+            } catch {
+              // Non-fatal: grant may already be consumed or voided
+            }
+          }
+        } catch {
+          // Non-fatal: local balance is still drained
+        }
+      }
       upsertCustomer(customer);
 
       return NextResponse.json({
         ok: true,
         action: "drain",
+        voidedGrants,
         externalUserId: customer.externalUserId,
         remainingCredits: 0,
         customer,
@@ -198,9 +232,11 @@ export async function POST(req: Request) {
     ) {
       try {
         const stripe = getStripe();
-        const grantMinorValue = Math.max(
-          100,
-          Math.round(creditsToAdd * project.creditPriceUsd * 100)
+        const grantMinorValue = creditsToMinor(
+          creditsToAdd,
+          project.creditPriceUsd,
+          customer.currency || "usd",
+          projectRates(project)
         );
         const grant = await stripe.billing.creditGrants.create({
           customer: customer.stripeCustomerId,
@@ -234,10 +270,7 @@ export async function POST(req: Request) {
     customer.status = "active";
     upsertCustomer(customer);
 
-    const remainingCredits = Math.max(
-      0,
-      customer.creditsGranted - customer.creditsUsed
-    );
+    const remainingCredits = getRemainingCredits(customer);
 
     return NextResponse.json({
       ok: true,
