@@ -184,7 +184,7 @@ export default function HostedPortal({
 
   function formatPackPrice(pack: Project["packs"][number]) {
     if (region === "EU") {
-      return { main: `€${pack.priceEur.toFixed(0)}`, sub: "EUR · EU Export" };
+      return { main: `€${pack.priceEur.toFixed(2)}`, sub: "EUR · EU Export" };
     }
     if (region === "IN") {
       const discounted = Math.round(
@@ -195,7 +195,10 @@ export default function HostedPortal({
         sub: `INR · ${project.geoPppDiscountPercent}% Geo-PPP applied (was ₹${pack.priceInr.toLocaleString("en-IN")})`,
       };
     }
-    return { main: `$${pack.priceUsd.toFixed(0)}`, sub: "USD · US Export" };
+    const usdFormatted = Number.isInteger(pack.priceUsd)
+      ? pack.priceUsd.toFixed(0)
+      : pack.priceUsd.toFixed(2);
+    return { main: `$${usdFormatted}`, sub: "USD · US Export" };
   }
 
   function copyLicense(key: string) {

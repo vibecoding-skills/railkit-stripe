@@ -1,6 +1,6 @@
-# Building "Dodo-on-Stripe": Infrastructure, Dependencies, and an Honest Technical Critique
+# Building an AI Billing OS on Stripe: Infrastructure, Dependencies, and an Honest Technical Critique
 
-> *Why AI and SaaS founders are fleeing raw Stripe for Merchants of Record like Dodo Payments — what Stripe actually ships in 2026, how to architect a zero-lock-in AI Billing OS on top of Stripe, and an unvarnished look at what's good, what's hard, and what breaks.*
+> *Why AI and SaaS founders are tempted by third-party Merchants of Record (MoRs) over raw Stripe — what Stripe actually ships in 2026, how to architect a zero-lock-in AI Billing OS directly on top of Stripe, and an unvarnished look at what's good, what's hard, and what breaks.*
 
 ---
 
@@ -8,19 +8,19 @@
 
 In 2026, Stripe has never been more powerful. Following its **~$1B acquisition of Metronome (January 2026)** and the launch of **Stripe Managed Payments** (its native Merchant of Record), Stripe technically covers almost every primitive a SaaS or AI company needs: global cards, Adaptive Pricing across 135+ currencies, Stripe Tax, Billing Meters, Credit Grants, Billing Alerts, and Entitlements.
 
-Yet thousands of indie hackers, AI startups, and Indian/global SaaS founders are still paying **Dodo Payments** an effective **6.0%+ take rate** instead of integrating Stripe directly.
+Yet thousands of indie hackers, AI startups, and Indian/global SaaS founders are still paying **third-party Merchants of Record (MoRs)** an effective **6.0%+ take rate** instead of integrating Stripe directly.
 
 Why? Because of two structural realities:
 1. **Fragmented Developer Experience:** Raw Stripe requires stitching together 8–10 independent APIs, a custom real-time credit ledger, a license-key engine, and complex webhook state machines just to ship hybrid AI pricing.
 2. **The Geographic & Compliance Gap:** A live audit of an India-registered Stripe account (`country: "IN"`) reveals that **both Stripe Managed Payments (MoR) and Stripe Tax are completely disabled** for Indian entities, while international USD/EUR charges fail unless strict RBI/FEMA export fields are wired manually.
 
-Building a **"Dodo-on-Stripe" AI Billing OS (RailKit)** solves this by layering a fast, opinionated, AI-native control plane and real-time credit gatekeeper directly on top of the founder's *own* Stripe account.
+Building a **Stripe-native AI Billing OS (RailKit)** solves this by layering a fast, opinionated, AI-native control plane and real-time credit gatekeeper directly on top of the founder's *own* Stripe account.
 
 ---
 
 ## 2. System Infrastructure & Data Flow
 
-A production-grade "Dodo-on-Stripe" architecture splits into **two planes**:
+A production-grade Stripe-native AI Billing OS architecture splits into **two planes**:
 - **The Hot Path (`<20ms` Real-Time Execution Plane):** Handles API access gating, credit balance checks, license verification, and LLM COGS tracking without waiting on Stripe's asynchronous billing aggregation.
 - **The Financial Truth Plane (Stripe + Metronome):** Handles PCI-compliant Checkout, USD/EUR/GBP settlement, Billing Meters, Credit Grants, Invoices, Disputes, and Customer Portal.
 
@@ -100,7 +100,7 @@ Raw Stripe Billing Meters can take **10–60 seconds** to reflect in `listEventS
 
 ### 1. Massive, Quantifiable Unit-Economics Advantage
 Comparing real-world effective fees on international SaaS subscriptions:
-- **Dodo Payments (MoR):** `4.0%` base + `1.5%` international + `0.5%` subscriptions = **`6.0% + $0.40`** (+ `$5`/`$25` payout fees, `$30` disputes, 2–4% buyer FX).
+- **Third-Party Merchants of Record (MoRs):** `4.0%` base + `1.5%` international + `0.5%` subscriptions = **`6.0% + $0.40`** (+ `$5`/`$25` payout fees, `$30` disputes, 2–4% buyer FX).
 - **RailKit on Stripe (Direct):** Stripe direct rates (`2.9% + $0.30` US domestic; `3.6% + $0.30` with Billing; `0.8%` capped at `$5` for US B2B ACH) + tiny flat/usage-based RailKit fee.
 - **Result:** At `$20,000 MRR`, a founder saves **`$4,800–$7,200/year`** — and at `$100,000 MRR`, over **`$25,000+/year`**.
 
@@ -108,7 +108,7 @@ Comparing real-world effective fees on international SaaS subscriptions:
 Because RailKit never holds merchant funds and writes directly to the founder's own Stripe account:
 - Founders receive **rolling T+2/T+3 payouts** directly from Stripe instead of bi-monthly MoR payouts.
 - **100% Ejectable:** If a founder outgrows RailKit or turns it off, every customer, card token, subscription, meter, and invoice remains live inside Stripe with zero migration pain.
-- **Full B2B Enterprise Ceiling:** Founders can seamlessly graduate from self-serve credit packs to Stripe's native **Net-30 invoices, PO numbers, quotes, and $5-capped ACH** — impossible on Dodo Payments.
+- **Full B2B Enterprise Ceiling:** Founders can seamlessly graduate from self-serve credit packs to Stripe's native **Net-30 invoices, PO numbers, quotes, and $5-capped ACH** — impossible on legacy third-party MoRs.
 
 ### 3. Solves Real, Verified Gaps in Stripe 2026
 - Bridges the **8-API setup cliff** into a 60-second AI-provisioned workflow.
@@ -125,7 +125,7 @@ Unlike an MoR that pulls volume *away* from Stripe or forces lock-in, RailKit **
 A serious technical architecture must be brutally honest about what it **cannot** solve and where complexity hides:
 
 ### 1. It Is NOT a Legal Merchant of Record (Tax Filing Reality)
-- **The Limitation:** Running on the founder's own Stripe account means **the founder remains the legal seller of record**. RailKit cannot legally file or remit US Sales Tax or EU VAT on their behalf the way Dodo Payments, Paddle, or Stripe Managed Payments does.
+- **The Limitation:** Running on the founder's own Stripe account means **the founder remains the legal seller of record**. RailKit cannot legally file or remit US Sales Tax or EU VAT on their behalf the way third-party Merchants of Record (MoRs) or Stripe Managed Payments do.
 - **The Pragmatic Mitigation:** Most early-stage SaaS founders (`<$100k/yr` per US state) are well below economic nexus thresholds anyway and overpay 6% MoR fees prematurely. RailKit's **Tax Nexus Radar** lets them keep their margin early and triggers an explicit graduation path (Stripe Tax / Stripe Atlas / Managed Payments) *only* when they actually cross legal thresholds.
 
 ### 2. The India Stripe Onboarding & Feature Wall
@@ -157,6 +157,6 @@ A serious technical architecture must be brutally honest about what it **cannot*
 
 | Dimension | Verdict |
 | :--- | :--- |
-| **Is the problem real?** | **Yes** — proven by Dodo Payments' explosive growth, YC startups like Autumn/Stigg, and live errors verified directly on an India Stripe Sandbox. |
+| **Is the problem real?** | **Yes** — proven by the rapid adoption of third-party Merchants of Record (MoRs), dedicated AI billing layers, and live errors verified directly on an India Stripe Sandbox. |
 | **Is it buildable as a live demo?** | **Yes** — 100% of the core engine (AI Pricing Architect → Live Stripe Provisioning → Export-Safe US USD Checkout → License Keys → Real-Time Credit Gating → Live AI P&L → Test Clock Invoice) works out-of-the-box on your Stripe Sandbox today. |
 | **Biggest honest caveat?** | Never pitch it as a "legal MoR." Pitch it honestly as **"the Anti-MoR AI Billing OS on Stripe"** — saving founders 2–3% ARR and 3 weeks of engineering while keeping 100% ownership on Stripe's rails. |

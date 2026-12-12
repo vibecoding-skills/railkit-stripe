@@ -114,6 +114,7 @@ export default function WorkspaceShell() {
   const [draftMargin, setDraftMargin] = useState(75);
   const [draftModels, setDraftModels] = useState<string[]>([]);
   const [savingValuation, setSavingValuation] = useState(false);
+  const [valuationSaved, setValuationSaved] = useState(false);
   const [calcModelId, setCalcModelId] = useState("gemini-3.1-flash-lite");
   const [calcInputTokens, setCalcInputTokens] = useState(25000);
   const [calcOutputTokens, setCalcOutputTokens] = useState(4000);
@@ -322,9 +323,51 @@ export default function WorkspaceShell() {
     setTimeout(() => setCopiedId(null), 1600);
   }
 
+  // Debounced auto-save when Target Gross Margin slider changes
+  useEffect(() => {
+    if (!activeProject) return;
+    if (draftMargin === activeProject.targetMarginPercent) return;
+    setValuationSaved(false);
+    const timer = setTimeout(async () => {
+      setSavingValuation(true);
+      try {
+        const res = await fetch(
+          `/api/projects/${encodeURIComponent(activeProject.slug)}`,
+          {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              targetMarginPercent: draftMargin,
+            }),
+          }
+        );
+        if (res.ok) {
+          const payload = (await res.json()) as { project?: Project };
+          if (payload.project) {
+            setData((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    projects: prev.projects.map((p) =>
+                      p.slug === payload.project!.slug ? payload.project! : p
+                    ),
+                  }
+                : prev
+            );
+          }
+          setValuationSaved(true);
+        }
+      } finally {
+        setSavingValuation(false);
+      }
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [draftMargin, activeProject]);
+
   async function handleSaveValuation() {
     if (!activeProject) return;
     setSavingValuation(true);
+    setValuationSaved(false);
     try {
       const res = await fetch(
         `/api/projects/${encodeURIComponent(activeProject.slug)}`,
@@ -339,6 +382,7 @@ export default function WorkspaceShell() {
       );
       if (res.ok) {
         await loadWorkspace(activeProject.slug);
+        setValuationSaved(true);
       }
     } finally {
       setSavingValuation(false);
@@ -404,7 +448,9 @@ export default function WorkspaceShell() {
   async function handleAdvanceClock(customerId: string) {
     if (!customerId) return;
     setClockBusy(true);
-    setBillingMessage(null);
+    setBillingMessage(
+      "Advancing Stripe Test Clock by 30 days & finalizing invoice (~15–25s)..."
+    );
     try {
       const res = await fetch("/api/billing/advance-clock", {
         method: "POST",
@@ -417,13 +463,21 @@ export default function WorkspaceShell() {
           payload.invoice
             ? `Test Clock advanced +30 days (${payload.clockStatus}) — Invoice ${
                 payload.invoice.number || payload.invoice.id
-              } (${payload.invoice.currency} ${payload.invoice.total.toFixed(2)})`
-            : `Test Clock advanced +30 days (${payload.clockStatus}).`
+              } (${payload.invoice.currency} ${payload.invoice.total.toFixed(2)} · ${
+                payload.invoice.status || "finalized"
+              })`
+            : payload.clockStatus === "advancing"
+              ? "Stripe Test Clock is still advancing (+30 days). Wait a few seconds and click Upcoming Invoice Preview or Refresh to view the finalized invoice."
+              : `Test Clock advanced +30 days (${payload.clockStatus}). No new invoice was finalized yet for this customer.`
         );
         await loadWorkspace(activeProject?.slug);
       } else {
         setBillingMessage(payload.error || "Failed to advance Test Clock.");
       }
+    } catch {
+      setBillingMessage(
+        "Network timeout while advancing Stripe Test Clock. Click Refresh to check if the invoice finalized."
+      );
     } finally {
       setClockBusy(false);
     }
@@ -694,19 +748,26 @@ if (res.status === 402) {
             </div>
           </div>
 
-          <div className="mt-3.5 flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-950/70 px-2.5 py-1.5 text-[11px]">
-            <span
-              className={`h-2 w-2 shrink-0 rounded-full ${
-                stripeStatus?.connected ? "bg-emerald-400" : "bg-amber-400"
-              }`}
-            />
-            <span className="truncate font-mono text-slate-300">
-              {stripeStatus?.connected
-                ? `${stripeStatus.accountId} · ${
-                    stripeStatus.livemode ? "Live" : "Sandbox"
-                  }`
-                : "Stripe Disconnected"}
-            </span>
+          <div className="mt-3.5 rounded-lg border border-slate-800 bg-slate-950/70 px-2.5 py-2 text-[11px]">
+            <div className="flex items-center gap-2">
+              <span
+                className={`h-2 w-2 shrink-0 rounded-full ${
+                  stripeStatus?.connected ? "bg-emerald-400" : "bg-amber-400"
+                }`}
+              />
+              <span className="font-medium text-slate-200">
+                {stripeStatus?.connected
+                  ? stripeStatus.livemode
+                    ? "Stripe Live Connected"
+                    : "Stripe Sandbox Connected"
+                  : "Stripe Disconnected"}
+              </span>
+            </div>
+            {stripeStatus?.connected && stripeStatus.accountId && (
+              <div className="mt-0.5 pl-4 font-mono text-[10px] text-slate-400">
+                {stripeStatus.accountId}
+              </div>
+            )}
           </div>
         </div>
 
@@ -1621,19 +1682,27 @@ if (res.status === 402) {
                         Token rates update instantly for API metering.
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      disabled={savingValuation}
-                      onClick={handleSaveValuation}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-500 px-4 py-2 text-xs font-semibold text-white transition hover:bg-indigo-400 disabled:opacity-60"
-                    >
-                      {savingValuation ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <Sparkles className="h-3.5 w-3.5" />
+                    <div className="flex items-center gap-2.5">
+                      {valuationSaved && !savingValuation && (
+                        <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-300">
+                          <Check className="h-3.5 w-3.5" />
+                          Saved ✓
+                        </span>
                       )}
-                      Save Rate Card
-                    </button>
+                      <button
+                        type="button"
+                        disabled={savingValuation}
+                        onClick={handleSaveValuation}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-500 px-4 py-2 text-xs font-semibold text-white transition hover:bg-indigo-400 disabled:opacity-60"
+                      >
+                        {savingValuation ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Sparkles className="h-3.5 w-3.5" />
+                        )}
+                        Save Margin &amp; Rate Card
+                      </button>
+                    </div>
                   </div>
 
                   <div className="mt-5 grid gap-5 lg:grid-cols-3">
@@ -2388,8 +2457,8 @@ if (res.status === 402) {
                       },
                       {
                         label: "Geo-PPP Promo Code",
-                        value: activeProject.stripe.promoCode,
-                        sub: `${activeProject.geoPppDiscountPercent}% off INR · ${activeProject.stripe.couponId}`,
+                        value: activeProject.stripe.promoCodeId || activeProject.stripe.promoCode,
+                        sub: `Code: ${activeProject.stripe.promoCode} · ${activeProject.geoPppDiscountPercent}% off INR · ${activeProject.stripe.couponId}`,
                         href: activeProject.stripe.dashboardLinks.coupon,
                       },
                     ].map((obj) => (
@@ -2402,7 +2471,9 @@ if (res.status === 402) {
                       >
                         <div className="flex items-center justify-between text-[11px] uppercase tracking-wider text-slate-400">
                           <span>{obj.label}</span>
-                          <ExternalLink className="h-3 w-3 text-slate-500 group-hover:text-indigo-400" />
+                          <span className="inline-flex items-center gap-1 text-[10px] font-medium normal-case text-indigo-400 group-hover:text-indigo-300">
+                            Stripe ↗
+                          </span>
                         </div>
                         <div className="mt-1.5 truncate font-mono text-xs font-semibold text-white">
                           {obj.value}
@@ -2412,6 +2483,67 @@ if (res.status === 402) {
                         </div>
                       </a>
                     ))}
+                  </div>
+
+                  {/* Credit Pack Stripe Price IDs */}
+                  <div className="mt-4 border-t border-slate-800/80 pt-4">
+                    <div className="mb-2.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                      Stripe Credit Pack &amp; Metered Price IDs
+                    </div>
+                    <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                      {activeProject.packs.map((pack) => {
+                        const priceUrl = pack.stripePriceId
+                          ? `https://dashboard.stripe.com${stripeStatus?.livemode ? "" : "/test"}/prices/${pack.stripePriceId}`
+                          : activeProject.stripe.dashboardLinks.product;
+                        return (
+                          <a
+                            key={pack.id}
+                            href={priceUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="group rounded-xl border border-slate-800/80 bg-slate-950/60 p-3 transition hover:border-indigo-500/50"
+                          >
+                            <div className="flex items-center justify-between text-[11px]">
+                              <span className="font-semibold text-slate-200">
+                                {pack.name} (${pack.priceUsd})
+                              </span>
+                              <span className="text-[10px] font-medium text-indigo-400 group-hover:text-indigo-300">
+                                Stripe ↗
+                              </span>
+                            </div>
+                            <div className="mt-1 truncate font-mono text-[11px] text-slate-300">
+                              {pack.stripePriceId || "Not provisioned"}
+                            </div>
+                            <div className="mt-0.5 text-[10px] text-slate-500">
+                              {pack.credits.toLocaleString()} {activeProject.creditUnitName}
+                            </div>
+                          </a>
+                        );
+                      })}
+                      {activeProject.stripe.meteredPriceId && (
+                        <a
+                          href={`https://dashboard.stripe.com${stripeStatus?.livemode ? "" : "/test"}/prices/${activeProject.stripe.meteredPriceId}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="group rounded-xl border border-slate-800/80 bg-slate-950/60 p-3 transition hover:border-indigo-500/50"
+                        >
+                          <div className="flex items-center justify-between text-[11px]">
+                            <span className="font-semibold text-slate-200">
+                              Metered Overage
+                            </span>
+                            <span className="text-[10px] font-medium text-indigo-400 group-hover:text-indigo-300">
+                              Stripe ↗
+                            </span>
+                          </div>
+                          <div className="mt-1 truncate font-mono text-[11px] text-slate-300">
+                            {activeProject.stripe.meteredPriceId}
+                          </div>
+                          <div className="mt-0.5 text-[10px] text-slate-500">
+                            ${activeProject.creditPriceUsd.toFixed(4)} / credit
+                          </div>
+                        </a>
+                      )}
+                    </div>
                   </div>
                 </div>
 

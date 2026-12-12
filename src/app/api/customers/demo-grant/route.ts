@@ -53,7 +53,7 @@ export async function POST(req: Request) {
         );
       }
 
-      customer.creditsUsed = Math.max(customer.creditsGranted, customer.creditsUsed);
+      customer.creditsGranted = customer.creditsUsed;
       upsertCustomer(customer);
 
       return NextResponse.json({

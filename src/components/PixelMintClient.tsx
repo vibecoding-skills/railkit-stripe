@@ -449,9 +449,13 @@ export default function PixelMintClient() {
 
   function handleDownloadImage(item: GeneratedItem) {
     if (!item.imageDataUrl) return;
+    const isJpeg =
+      item.imageDataUrl.startsWith("data:image/jpeg") ||
+      item.imageDataUrl.startsWith("data:image/jpg");
+    const ext = isJpeg ? "jpg" : "png";
     const link = document.createElement("a");
     link.href = item.imageDataUrl;
-    link.download = `pixelmint-${item.id}.png`;
+    link.download = `pixelmint-${item.id}.${ext}`;
     link.click();
   }
 

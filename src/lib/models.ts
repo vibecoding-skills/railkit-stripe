@@ -66,7 +66,11 @@ export const AI_MODELS: AIModelSpec[] = [
 ];
 
 export const DEFAULT_CREDIT_PRICE_USD = 0.001; // $0.001 per credit = 1,000 credits per $1
-export const DEFAULT_MODEL_IDS = ["gemini-3.1-flash-lite", "gpt-4o-mini", "claude-3.7-sonnet"];
+export const DEFAULT_MODEL_IDS = [
+  "gemini-3.1-flash-lite-image",
+  "gemini-3.1-flash-lite",
+  "gpt-4o-mini",
+];
 
 export function getModelById(modelId: string): AIModelSpec {
   const found = AI_MODELS.find((m) => m.id === modelId);

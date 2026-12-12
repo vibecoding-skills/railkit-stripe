@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { getStripe, isStripeConfigured, stripeDashboardUrl } from "@/lib/stripe";
 import { getCustomerById, readStore, upsertCustomer } from "@/lib/store";
 
+export const maxDuration = 60;
+
 export async function POST(req: Request) {
   if (!isStripeConfigured()) {
     return NextResponse.json(
@@ -42,10 +44,10 @@ export async function POST(req: Request) {
       frozen_time: targetTime,
     });
 
-    // Poll briefly until Test Clock status returns to 'ready' (up to ~14s)
+    // Poll until Test Clock status returns to 'ready' (up to ~46s: 23 iterations × 2s)
     let clockStatus = "advancing";
-    for (let i = 0; i < 14; i++) {
-      await new Promise((resolve) => setTimeout(resolve, 1000));
+    for (let i = 0; i < 23; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 2000));
       const updated = await stripe.testHelpers.testClocks.retrieve(
         customer.testClockId
       );
@@ -55,10 +57,19 @@ export async function POST(req: Request) {
       }
     }
 
-    const invoices = await stripe.invoices.list({
+    let invoices = await stripe.invoices.list({
       customer: customer.stripeCustomerId,
       limit: 5,
     });
+
+    // If clock is ready and newest invoice is still 'draft', wait 2s and retry once
+    if (clockStatus === "ready" && invoices.data[0]?.status === "draft") {
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      invoices = await stripe.invoices.list({
+        customer: customer.stripeCustomerId,
+        limit: 5,
+      });
+    }
 
     const latestInvoice =
       invoices.data.find(
