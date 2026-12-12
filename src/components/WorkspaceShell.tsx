@@ -14,6 +14,8 @@ import {
   KeyRound,
   LayoutDashboard,
   Loader2,
+  Lock,
+  LogOut,
   Play,
   Plus,
   Radio,
@@ -22,7 +24,9 @@ import {
   ShieldAlert,
   Sparkles,
   Trash2,
+  Unlock,
   Users,
+  X,
   Zap,
 } from "lucide-react";
 import { AI_MODELS, computeModelRateCard, valueTokens } from "@/lib/models";
@@ -79,6 +83,8 @@ interface WorkspacePayload {
   projects: Project[];
   customers: ProjectCustomer[];
   usageLogs: UsageLog[];
+  isAdmin?: boolean;
+  adminProtected?: boolean;
 }
 
 interface BillingPreviewData {
@@ -153,6 +159,12 @@ export default function WorkspaceShell() {
   const [gwNotice, setGwNotice] = useState<string | null>(null);
   const [gwResponse, setGwResponse] = useState<GatewayResponseState | null>(null);
 
+  // Admin session unlock modal state
+  const [adminModalOpen, setAdminModalOpen] = useState(false);
+  const [adminTokenInput, setAdminTokenInput] = useState("");
+  const [adminAuthBusy, setAdminAuthBusy] = useState(false);
+  const [adminAuthError, setAdminAuthError] = useState<string | null>(null);
+
   useEffect(() => {
     if (typeof window !== "undefined") {
       setAppOrigin(window.location.origin);
@@ -176,8 +188,72 @@ export default function WorkspaceShell() {
   }, []);
 
   useEffect(() => {
-    loadWorkspace();
+    let cancelled = false;
+    async function bootstrap() {
+      if (typeof window !== "undefined") {
+        const url = new URL(window.location.href);
+        const queryToken = url.searchParams.get("admin")?.trim();
+        if (queryToken) {
+          url.searchParams.delete("admin");
+          const cleanUrl = `${url.pathname}${url.search}${url.hash}`;
+          window.history.replaceState({}, "", cleanUrl);
+          try {
+            await fetch("/api/admin/auth", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ token: queryToken }),
+            });
+          } catch {
+            // Ignore and fall through to workspace load
+          }
+        }
+      }
+      if (!cancelled) {
+        await loadWorkspace();
+      }
+    }
+    bootstrap();
+    return () => {
+      cancelled = true;
+    };
   }, [loadWorkspace]);
+
+  async function handleAdminUnlock(e: React.FormEvent) {
+    e.preventDefault();
+    const token = adminTokenInput.trim();
+    if (!token) return;
+    setAdminAuthBusy(true);
+    setAdminAuthError(null);
+    try {
+      const res = await fetch("/api/admin/auth", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token }),
+      });
+      const payload = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        setAdminAuthError(payload.error || "Invalid admin token.");
+        return;
+      }
+      setAdminTokenInput("");
+      setAdminModalOpen(false);
+      await loadWorkspace(activeProject?.slug);
+    } catch {
+      setAdminAuthError("Failed to verify admin token.");
+    } finally {
+      setAdminAuthBusy(false);
+    }
+  }
+
+  async function handleAdminSignOut() {
+    setAdminAuthBusy(true);
+    try {
+      await fetch("/api/admin/auth", { method: "DELETE" });
+      await loadWorkspace(activeProject?.slug);
+    } finally {
+      setAdminAuthBusy(false);
+    }
+  }
 
   const activeProject = useMemo(
     () =>
@@ -630,6 +706,14 @@ export default function WorkspaceShell() {
   }
 
   const stripeStatus = data?.stripeStatus;
+  const isAdmin = data?.isAdmin ?? true;
+  const adminProtected = data?.adminProtected ?? false;
+  const displayApiKey = activeProject
+    ? isAdmin && activeProject.apiKey
+      ? activeProject.apiKey
+      : activeProject.apiKeyMasked || "rk_proj_••••"
+    : "";
+
   const hostedUrl = activeProject
     ? `${appOrigin}/p/${activeProject.slug}`
     : "";
@@ -640,7 +724,7 @@ export default function WorkspaceShell() {
   const curlMeterSnippet = activeProject
     ? `curl -X POST "${appOrigin}/api/v1/meter" \\
   -H "Content-Type: application/json" \\
-  -H "x-api-key: ${activeProject.apiKey}" \\
+  -H "x-api-key: ${displayApiKey}" \\
   -d '{
     "userId": "${meterUserId || "user_123"}",
     "modelId": "${activeProject.selectedModelIds[0] || "gemini-3.1-flash-lite"}",
@@ -654,7 +738,7 @@ export default function WorkspaceShell() {
   method: "POST",
   headers: {
     "Content-Type": "application/json",
-    "x-api-key": process.env.RAILKIT_API_KEY!, // ${activeProject.apiKey}
+    "x-api-key": process.env.RAILKIT_API_KEY!, // ${displayApiKey}
   },
   body: JSON.stringify({
     userId: currentUser.id,
@@ -677,7 +761,7 @@ const openai = new OpenAI({
   apiKey: process.env.OPENAI_API_KEY, // Your own OpenAI key (BYOK)
   baseURL: "${appOrigin}/api/gateway/openai", // 1-line RailKit Proxy!
   defaultHeaders: {
-    "x-railkit-key": "${activeProject.apiKey}",
+    "x-railkit-key": "${displayApiKey}",
     "x-railkit-user": currentUser.id, // e.g. "${gwUserId || "demo_user_1"}"
   },
 });
@@ -694,7 +778,7 @@ const completion = await openai.chat.completions.create({
   method: "POST",
   headers: {
     "Content-Type": "application/json",
-    "x-railkit-key": "${activeProject.apiKey}",
+    "x-railkit-key": "${displayApiKey}",
     "x-railkit-user": currentUser.id, // e.g. "${gwUserId || "demo_user_1"}"
     "x-gemini-api-key": process.env.GEMINI_API_KEY!, // BYOK
   },
@@ -882,6 +966,44 @@ if (res.status === 402) {
 
         {/* Sidebar Footer */}
         <div className="border-t border-slate-800/80 px-4 py-3 text-[11px] text-slate-500">
+          {/* Admin Session Pill */}
+          <div className="mb-2.5">
+            {!isAdmin ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setAdminAuthError(null);
+                  setAdminModalOpen(true);
+                }}
+                className="flex w-full items-center justify-between rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-2 text-[11px] font-semibold text-amber-300 transition hover:border-amber-400/50 hover:bg-amber-500/20"
+              >
+                <span className="inline-flex items-center gap-1.5 truncate">
+                  <Lock className="h-3 w-3 shrink-0 text-amber-400" />
+                  Admin Locked — Unlock
+                </span>
+                <KeyRound className="ml-1.5 h-3 w-3 shrink-0 text-amber-400" />
+              </button>
+            ) : (
+              <div className="flex items-center justify-between rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-2 text-[11px] font-medium text-emerald-300">
+                <span className="inline-flex items-center gap-1.5 truncate">
+                  <Unlock className="h-3 w-3 shrink-0 text-emerald-400" />
+                  Admin Unlocked ✓
+                </span>
+                {adminProtected && (
+                  <button
+                    type="button"
+                    onClick={handleAdminSignOut}
+                    disabled={adminAuthBusy}
+                    className="ml-1.5 rounded p-0.5 text-emerald-300/80 transition hover:bg-emerald-500/20 hover:text-white disabled:opacity-50"
+                    title="Lock / Sign Out Admin Session"
+                  >
+                    <LogOut className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
           <a
             href="/pixelmint"
             target="_blank"
@@ -2230,19 +2352,33 @@ if (res.status === 402) {
                     </div>
                     <div className="mt-2.5 flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/80 px-3.5 py-2.5">
                       <code className="truncate font-mono text-xs text-indigo-300">
-                        {activeProject.apiKey}
+                        {displayApiKey}
                       </code>
-                      <button
-                        type="button"
-                        onClick={() => copyText("apikey", activeProject.apiKey)}
-                        className="shrink-0 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1 text-xs text-slate-300 hover:text-white"
-                      >
-                        {copiedId === "apikey" ? (
-                          <Check className="h-3.5 w-3.5 text-emerald-400" />
-                        ) : (
-                          <Copy className="h-3.5 w-3.5" />
-                        )}
-                      </button>
+                      {isAdmin && activeProject.apiKey ? (
+                        <button
+                          type="button"
+                          onClick={() => copyText("apikey", activeProject.apiKey)}
+                          className="shrink-0 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1 text-xs text-slate-300 hover:text-white"
+                        >
+                          {copiedId === "apikey" ? (
+                            <Check className="h-3.5 w-3.5 text-emerald-400" />
+                          ) : (
+                            <Copy className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAdminAuthError(null);
+                            setAdminModalOpen(true);
+                          }}
+                          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-amber-500/35 bg-amber-500/15 px-2.5 py-1 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/25"
+                        >
+                          <Lock className="h-3 w-3" />
+                          Unlock Admin to Reveal Key
+                        </button>
+                      )}
                     </div>
                   </div>
 
@@ -2778,6 +2914,74 @@ if (res.status === 402) {
           loadWorkspace(project.slug);
         }}
       />
+
+      {adminModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-sm overflow-hidden rounded-2xl border border-slate-800 bg-[#0d111d] shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-800 px-5 py-3.5">
+              <div className="flex items-center gap-2">
+                <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-amber-500/15 text-amber-400 ring-1 ring-amber-500/30">
+                  <Lock className="h-3.5 w-3.5" />
+                </div>
+                <h3 className="text-sm font-semibold text-white">
+                  Unlock Admin Session
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAdminModalOpen(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form onSubmit={handleAdminUnlock} className="space-y-4 p-5">
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-slate-300">
+                  RailKit Admin Token
+                </label>
+                <input
+                  type="password"
+                  value={adminTokenInput}
+                  onChange={(e) => setAdminTokenInput(e.target.value)}
+                  placeholder="Paste RAILKIT_ADMIN_TOKEN..."
+                  autoFocus
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 font-mono text-xs text-white placeholder-slate-500 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
+                />
+                <p className="mt-1.5 text-[11px] text-slate-500">
+                  Sets an HttpOnly session cookie to reveal project keys and enable admin billing controls.
+                </p>
+              </div>
+              {adminAuthError && (
+                <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+                  {adminAuthError}
+                </div>
+              )}
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setAdminModalOpen(false)}
+                  className="rounded-lg border border-slate-800 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-300 hover:text-white"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={adminAuthBusy || !adminTokenInput.trim()}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-500 px-4 py-2 text-xs font-semibold text-white transition hover:bg-indigo-400 disabled:opacity-50"
+                >
+                  {adminAuthBusy ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Unlock className="h-3.5 w-3.5" />
+                  )}
+                  Unlock
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

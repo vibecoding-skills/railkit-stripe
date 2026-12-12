@@ -51,6 +51,7 @@ export interface Project {
   description: string;
   faviconUrl: string;
   apiKey: string;
+  apiKeyMasked?: string;
   createdAt: string;
   creditUnitName: string;
   creditPriceUsd: number;

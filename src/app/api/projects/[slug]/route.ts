@@ -1,4 +1,10 @@
 import { NextResponse } from "next/server";
+import {
+  isAdminProtected,
+  isAdminRequest,
+  maskApiKey,
+  requireAdmin,
+} from "@/lib/adminAuth";
 import { AI_MODELS } from "@/lib/models";
 import {
   deleteProjectBySlug,
@@ -10,7 +16,7 @@ import type { CreditPack } from "@/lib/types";
 export const dynamic = "force-dynamic";
 
 export async function GET(
-  _req: Request,
+  req: Request,
   context: { params: Promise<{ slug: string }> }
 ) {
   const { slug } = await context.params;
@@ -18,13 +24,25 @@ export async function GET(
   if (!project) {
     return NextResponse.json({ error: "Project not found." }, { status: 404 });
   }
-  return NextResponse.json({ project });
+  const isAdmin = isAdminRequest(req);
+  return NextResponse.json({
+    project: {
+      ...project,
+      apiKey: isAdmin ? project.apiKey : "",
+      apiKeyMasked: maskApiKey(project.apiKey),
+    },
+    isAdmin,
+    adminProtected: isAdminProtected(),
+  });
 }
 
 export async function PATCH(
   req: Request,
   context: { params: Promise<{ slug: string }> }
 ) {
+  const denied = requireAdmin(req);
+  if (denied) return denied;
+
   const { slug } = await context.params;
   try {
     const body = (await req.json()) as {
@@ -73,7 +91,12 @@ export async function PATCH(
       return NextResponse.json({ error: "Project not found." }, { status: 404 });
     }
 
-    return NextResponse.json({ project: updated });
+    return NextResponse.json({
+      project: {
+        ...updated,
+        apiKeyMasked: maskApiKey(updated.apiKey),
+      },
+    });
   } catch (err) {
     const message =
       err instanceof Error ? err.message : "Failed to update project";
@@ -82,9 +105,12 @@ export async function PATCH(
 }
 
 export async function DELETE(
-  _req: Request,
+  req: Request,
   context: { params: Promise<{ slug: string }> }
 ) {
+  const denied = requireAdmin(req);
+  if (denied) return denied;
+
   const { slug } = await context.params;
   const deleted = deleteProjectBySlug(slug);
   if (!deleted) {

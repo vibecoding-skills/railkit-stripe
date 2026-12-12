@@ -16,6 +16,7 @@ import {
   KeyRound,
   Layers,
   Loader2,
+  Lock,
   Plus,
   RefreshCw,
   ShieldAlert,
@@ -30,6 +31,8 @@ import type { Project, ProjectCustomer } from "@/lib/types";
 interface WorkspacePayload {
   projects: Project[];
   customers: ProjectCustomer[];
+  isAdmin?: boolean;
+  adminProtected?: boolean;
 }
 
 interface GeneratedItem {
@@ -86,6 +89,7 @@ const PROMPT_PRESETS = [
 export default function PixelMintClient() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [customers, setCustomers] = useState<ProjectCustomer[]>([]);
+  const [isAdmin, setIsAdmin] = useState<boolean>(false);
   const [loadingWorkspace, setLoadingWorkspace] = useState(true);
   const [selectedSlug, setSelectedSlug] = useState<string>("");
   const [userId, setUserId] = useState<string>("creator_demo_1");
@@ -116,6 +120,7 @@ export default function PixelMintClient() {
       const list = payload.projects ?? [];
       setProjects(list);
       setCustomers(payload.customers ?? []);
+      setIsAdmin(Boolean(payload.isAdmin));
 
       setSelectedSlug((prev) => {
         if (preferredSlug && list.some((p) => p.slug === preferredSlug)) {
@@ -317,17 +322,15 @@ export default function PixelMintClient() {
     const startedAt = performance.now();
 
     try {
-      const res = await fetch("/api/gateway/gemini", {
+      const res = await fetch("/api/pixelmint/generate", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "x-railkit-key": activeProject.apiKey,
-          "x-railkit-user": targetUser,
         },
         body: JSON.stringify({
+          projectSlug: activeProject.slug,
           userId: targetUser,
           prompt: cleanPrompt,
-          mode: "image",
         }),
       });
 
@@ -562,20 +565,13 @@ export default function PixelMintClient() {
                     {activeProject.name}
                   </span>
                   <span className="text-stone-600">·</span>
-                  <button
-                    type="button"
-                    onClick={() => copyValue("apikey", activeProject.apiKey)}
-                    className="inline-flex items-center gap-1 rounded bg-stone-900/90 px-2 py-0.5 font-mono text-[11px] text-stone-300 ring-1 ring-stone-800 transition hover:text-white"
-                    title="Copy x-railkit-key"
-                  >
+                  <span className="inline-flex items-center gap-1 rounded bg-stone-900/90 px-2 py-0.5 font-mono text-[11px] text-stone-300 ring-1 ring-stone-800">
                     <KeyRound className="h-3 w-3 text-amber-400" />
-                    {activeProject.apiKey.slice(0, 18)}…
-                    {copiedId === "apikey" ? (
-                      <Check className="h-3 w-3 text-emerald-400" />
-                    ) : (
-                      <Copy className="h-3 w-3 text-stone-500" />
-                    )}
-                  </button>
+                    {activeProject.apiKeyMasked || "rk_proj_••••"}{" "}
+                    <span className="font-sans text-[10px] text-stone-500">
+                      (held server-side)
+                    </span>
+                  </span>
                   <span className="text-stone-600">·</span>
                   <span className="font-mono text-[11px] text-stone-400">
                     user:{" "}
@@ -669,32 +665,46 @@ export default function PixelMintClient() {
                       placeholder="creator_demo_1"
                       className="w-40 rounded-lg border border-stone-800 bg-stone-950/90 px-3 py-2 font-mono text-xs text-stone-100 outline-none focus:border-amber-500/60"
                     />
-                    <button
-                      type="button"
-                      onClick={() => handleDemoGrant("grant")}
-                      disabled={!activeProject || grantBusy !== null}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/15 px-3 py-2 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/25 disabled:opacity-50"
-                    >
-                      {grantBusy === "grant" ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <Coins className="h-3.5 w-3.5" />
-                      )}
-                      +500 Test Credits
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDemoGrant("drain")}
-                      disabled={!activeProject || grantBusy !== null}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/35 bg-rose-500/15 px-3 py-2 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/25 disabled:opacity-50"
-                    >
-                      {grantBusy === "drain" ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <ShieldAlert className="h-3.5 w-3.5" />
-                      )}
-                      Set Balance to 0 (Test 402)
-                    </button>
+                    {isAdmin ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => handleDemoGrant("grant")}
+                          disabled={!activeProject || grantBusy !== null}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/15 px-3 py-2 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/25 disabled:opacity-50"
+                        >
+                          {grantBusy === "grant" ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Coins className="h-3.5 w-3.5" />
+                          )}
+                          +500 Test Credits
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDemoGrant("drain")}
+                          disabled={!activeProject || grantBusy !== null}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/35 bg-rose-500/15 px-3 py-2 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/25 disabled:opacity-50"
+                        >
+                          {grantBusy === "drain" ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <ShieldAlert className="h-3.5 w-3.5" />
+                          )}
+                          Set Balance to 0 (Test 402)
+                        </button>
+                      </>
+                    ) : (
+                      <a
+                        href="/"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-xs font-medium text-amber-200/90 transition hover:border-amber-400/40 hover:bg-amber-500/15"
+                      >
+                        <Lock className="h-3.5 w-3.5 text-amber-400" />
+                        Admin Controls Locked — Unlock in RailKit
+                      </a>
+                    )}
                     {activeProject && (
                       <a
                         href={checkoutUrl}
@@ -788,9 +798,9 @@ export default function PixelMintClient() {
                 <div className="text-[11px] text-stone-400">
                   Routed via{" "}
                   <code className="rounded bg-stone-900 px-1.5 py-0.5 font-mono text-fuchsia-300">
-                    POST /api/gateway/gemini
+                    POST /api/pixelmint/generate
                   </code>{" "}
-                  · Real multimodal tokens metered to Stripe
+                  · Server-side RailKit key · Real tokens metered to Stripe
                 </div>
 
                 <button
@@ -1279,19 +1289,21 @@ export default function PixelMintClient() {
                   <ExternalLink className="h-3.5 w-3.5" />
                 </a>
 
-                <button
-                  type="button"
-                  onClick={() => handleDemoGrant("grant")}
-                  disabled={grantBusy !== null}
-                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/15 px-4 py-2 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/25 disabled:opacity-50"
-                >
-                  {grantBusy === "grant" ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Coins className="h-3.5 w-3.5" />
-                  )}
-                  Or Grant +500 Test Credits (Instant Demo)
-                </button>
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => handleDemoGrant("grant")}
+                    disabled={grantBusy !== null}
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/15 px-4 py-2 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/25 disabled:opacity-50"
+                  >
+                    {grantBusy === "grant" ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Coins className="h-3.5 w-3.5" />
+                    )}
+                    Or Grant +500 Test Credits (Instant Demo)
+                  </button>
+                )}
               </div>
             </div>
           </div>

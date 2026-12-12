@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { NextResponse } from "next/server";
+import { requireAdmin } from "@/lib/adminAuth";
 import { getStripe, isStripeConfigured } from "@/lib/stripe";
 import {
   findProjectCustomer,
@@ -12,6 +13,9 @@ import type { ProjectCustomer, RegionCode } from "@/lib/types";
 export const dynamic = "force-dynamic";
 
 export async function POST(req: Request) {
+  const denied = requireAdmin(req);
+  if (denied) return denied;
+
   try {
     const body = (await req.json()) as {
       projectSlug?: string;

@@ -1,10 +1,14 @@
 import { NextResponse } from "next/server";
+import { requireAdmin } from "@/lib/adminAuth";
 import { getStripe, isStripeConfigured } from "@/lib/stripe";
 import { getCustomerById, readStore } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
+  const denied = requireAdmin(req);
+  if (denied) return denied;
+
   if (!isStripeConfigured()) {
     return NextResponse.json(
       { error: "STRIPE_SECRET_KEY is not configured." },
