@@ -1,0 +1,14 @@
+node_modules
+.next
+.data
+.git
+.gitignore
+.env
+.env.*
+!.env.local.example
+Dockerfile
+.dockerignore
+*.log
+.DS_Store
+ARCHITECTURE_AND_ANALYSIS.md
+PROPOSAL.md
