@@ -7,7 +7,7 @@ import net from "net";
  * redirect hop is re-checked. Used for website lookups and installation checks.
  */
 export class BlockedUrlError extends Error {
-  constructor(message = "That address can't be reached from RailKit. Use your public website URL.") {
+  constructor(message = "That address can't be reached from Tokentill. Use your public website URL.") {
     super(message);
   }
 }

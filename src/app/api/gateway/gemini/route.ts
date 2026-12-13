@@ -58,7 +58,7 @@ export async function POST(req: Request) {
     return gatewayJson(
       {
         error: "invalid_api_key",
-        message: "No RailKit project matches this API key.",
+        message: "No Tokentill project matches this API key.",
       },
       { status: 401 }
     );
@@ -134,7 +134,7 @@ export async function POST(req: Request) {
       {
         error: "missing_gemini_api_key",
         message:
-          "Provide x-gemini-api-key header or configure GEMINI_API_KEY on the RailKit server.",
+          "Provide x-gemini-api-key header or configure GEMINI_API_KEY on the Tokentill server.",
       },
       { status: 400 }
     );
@@ -173,7 +173,7 @@ export async function POST(req: Request) {
       ...headers,
       ...(geminiResult.imageOutputTokens > 0
         ? {
-            "X-RailKit-Image-Output-Tokens": String(
+            "X-Tokentill-Image-Output-Tokens": String(
               geminiResult.imageOutputTokens
             ),
           }

@@ -24,7 +24,7 @@ export default async function SiteOverview({ params }: { params: Promise<{ slug:
             <div className="font-semibold text-zinc-900">Finish setting up {site.project.name}</div>
             <div className="text-[13px] text-zinc-600">
               Add the widget to your site and report usage from your server. This page updates as soon as your site
-              calls RailKit.
+              calls Tokentill.
             </div>
           </div>
           <ButtonLink href={`${base}/install`}>

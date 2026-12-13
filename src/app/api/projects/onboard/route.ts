@@ -149,7 +149,7 @@ export async function POST(req: Request) {
     const shortId = crypto.randomBytes(3).toString("hex");
     const projectId = `proj_${shortId}`;
 
-    // Owner's own Stripe account (optional); otherwise RailKit's.
+    // Owner's own Stripe account (optional); otherwise Tokentill's.
     const rawKey = typeof body.stripeKey === "string" ? body.stripeKey.trim() : "";
     let connection: StripeConnection | undefined;
     if (rawKey) {

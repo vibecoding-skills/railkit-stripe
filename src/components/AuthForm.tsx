@@ -35,7 +35,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
       router.replace(safeNext(params.get("next")));
       router.refresh();
     } catch {
-      setError("Couldn't reach RailKit. Check your connection and try again.");
+      setError("Couldn't reach Tokentill. Check your connection and try again.");
       setBusy(false);
     }
   }
@@ -44,7 +44,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
   return (
     <div>
       <h1 className="text-2xl font-semibold tracking-tight text-zinc-900">
-        {isSignup ? "Create your account" : "Sign in to RailKit"}
+        {isSignup ? "Create your account" : "Sign in to Tokentill"}
       </h1>
       <p className="mt-1.5 text-sm text-zinc-500">
         {isSignup ? "Start billing for your AI product in a few minutes." : "Welcome back."}
@@ -83,7 +83,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
         </Button>
       </form>
       <p className="mt-6 text-center text-sm text-zinc-500">
-        {isSignup ? "Already have an account? " : "New to RailKit? "}
+        {isSignup ? "Already have an account? " : "New to Tokentill? "}
         <Link
           href={isSignup ? "/login" : "/signup"}
           className="font-medium text-indigo-600 hover:text-indigo-500"

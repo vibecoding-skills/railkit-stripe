@@ -98,7 +98,7 @@ export async function provisionStripe(
 
   const product = await stripe.products.create({
     name: `${input.name} — ${input.creditUnitName}`,
-    description: `${input.description} (AI usage credits via RailKit)`,
+    description: `${input.description} (AI usage credits via Tokentill)`,
     metadata: {
       railkit_managed: "true",
       project_slug: input.slug,

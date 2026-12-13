@@ -4,15 +4,15 @@ import { getAppUrl } from "@/lib/stripe";
 export const dynamic = "force-dynamic";
 
 /**
- * RailKit drop-in widget.
+ * Tokentill drop-in widget.
  *
  *   <script src="https://<railkit>/api/embed.js"
  *           data-project="your-site" data-user="USER_ID" data-email="optional" async></script>
  *
  * Renders a credit balance pill + "Buy credits" sheet and exposes a small API:
- *   window.RailKit.open()          open the purchase sheet
- *   window.RailKit.refresh()       re-fetch the balance (call after metered usage)
- *   window.RailKit.setUser(id, email?)  switch the signed-in user
+ *   window.Tokentill.open()          open the purchase sheet
+ *   window.Tokentill.refresh()       re-fetch the balance (call after metered usage)
+ *   window.Tokentill.setUser(id, email?)  switch the signed-in user
  * and dispatches `railkit:balance` events on window with { remainingCredits }.
  * Add data-pill="false" to hide the floating pill and drive it from your own UI.
  */
@@ -27,8 +27,8 @@ export async function GET(req: Request) {
   })();
   var projectSlug = el ? (el.getAttribute('data-project') || '') : '';
   var apiBase = ${JSON.stringify(apiBase)};
-  if (!projectSlug) { console.warn('[RailKit] Add data-project="<your-site>" to the embed script.'); return; }
-  if (el && !el.getAttribute('data-user')) console.warn('[RailKit] No data-user set: buyers will be asked for their email. Pass the ID of your signed-in user so credits land on their account.');
+  if (!projectSlug) { console.warn('[Tokentill] Add data-project="<your-site>" to the embed script.'); return; }
+  if (el && !el.getAttribute('data-user')) console.warn('[Tokentill] No data-user set: buyers will be asked for their email. Pass the ID of your signed-in user so credits land on their account.');
 
   var state = {
     open: false, loading: false, checkingOut: null, error: null, data: null,
@@ -237,7 +237,7 @@ export async function GET(req: Request) {
           html += '<div style="font-size:11px;color:#047857;margin-top:6px;">Auto top-up is on: ' + Number(state.data.autoTopUp.credits).toLocaleString() + ' ' + esc(unit) + ' when below ' + Number(state.data.autoTopUp.thresholdCredits).toLocaleString() + '.</div>';
         }
       }
-      html += '<div style="margin-top:6px;font-size:11px;color:#94a3b8;text-align:center;">Secure payment by Stripe · Billing by RailKit</div>';
+      html += '<div style="margin-top:6px;font-size:11px;color:#94a3b8;text-align:center;">Secure payment by Stripe · Billing by Tokentill</div>';
       html += '</div></div></div>';
     }
 
@@ -277,7 +277,8 @@ export async function GET(req: Request) {
     setUser: function(id, email){ state.userId = id || ''; state.email = email || ''; state.data = null; return fetchBalance(); },
     getBalance: function(){ return state.data ? Number(state.data.remainingCredits || 0) : null; }
   };
-  window.RailKit = api;
+  window.Tokentill = api;
+  window.RailKit = api; // old name, kept for existing embeds
   document.addEventListener('keydown', function(e){ if (e.key === 'Escape' && state.open) api.close(); });
   fetchBalance();
 })();`;

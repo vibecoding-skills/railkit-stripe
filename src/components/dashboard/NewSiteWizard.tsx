@@ -439,7 +439,7 @@ export function NewSiteWizard() {
               <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-zinc-200 p-3 text-[13px] has-[input:checked]:border-indigo-600 has-[input:checked]:bg-indigo-50/40">
                 <input type="radio" name="stripe-acct" checked={!ownStripe} onChange={() => setOwnStripe(false)} className="mt-0.5 accent-indigo-600" />
                 <span>
-                  <span className="block font-medium text-zinc-900">RailKit test account</span>
+                  <span className="block font-medium text-zinc-900">Tokentill test account</span>
                   <span className="text-zinc-500">Try it with Stripe test cards. Switch to yours later.</span>
                 </span>
               </label>

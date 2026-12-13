@@ -768,7 +768,7 @@ export default function HostedPortal({
             <Lock className="h-3 w-3" aria-hidden="true" />
             Powered by{" "}
             <a href="/" className="font-medium text-slate-700 hover:text-slate-900 hover:underline">
-              RailKit
+              Tokentill
             </a>
             <span aria-hidden="true">·</span>
             Payments by Stripe

@@ -99,7 +99,7 @@ export function clearSessionCookie(res: NextResponse): NextResponse {
 
 /**
  * Who is making the request:
- * - "user": a signed-in RailKit account (sees only websites it owns)
+ * - "user": a signed-in Tokentill account (sees only websites it owns)
  * - "operator": the platform operator (RAILKIT_ADMIN_TOKEN), sees every website
  */
 export type Viewer =

@@ -65,7 +65,7 @@ export async function archivePlan(project: Project, planId: string): Promise<boo
 
 /**
  * A plan invoice was paid (first month or a renewal): add that month's credits,
- * expiring at the end of the period, in RailKit and as a Stripe credit grant.
+ * expiring at the end of the period, in Tokentill and as a Stripe credit grant.
  * Safe to call from both the return page and the webhook.
  */
 export async function grantPlanInvoice(stripe: Stripe, invoice: Stripe.Invoice): Promise<boolean> {

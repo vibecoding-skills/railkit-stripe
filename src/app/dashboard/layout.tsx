@@ -6,7 +6,7 @@ import { Logo } from "@/components/ui/Logo";
 import { listSitesForViewer, requireViewer, STATUS_LABEL } from "@/lib/dashboardData";
 
 export const dynamic = "force-dynamic";
-export const metadata = { title: { default: "Dashboard", template: "%s · RailKit" } };
+export const metadata = { title: { default: "Dashboard", template: "%s · Tokentill" } };
 
 export default async function DashboardLayout({ children }: { children: React.ReactNode }) {
   const viewer = await requireViewer();

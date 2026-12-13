@@ -7,25 +7,28 @@ import {
   Globe2,
   Plug,
   ReceiptText,
+  ScanSearch,
   ShieldCheck,
+  Sparkles,
+  Webhook,
 } from "lucide-react";
 import { ButtonLink } from "@/components/ui/primitives";
 import { getRequestOrigin } from "@/lib/origin";
 
 export const metadata = {
-  title: { absolute: "RailKit — Usage billing for AI products" },
+  title: { absolute: "Tokentill — Usage billing for AI products" },
 };
 
 const STEPS = [
   {
     icon: Globe2,
     title: "Add your website",
-    body: "Enter your URL and the AI models you use. RailKit prices a credit from real model costs and your target margin, then sets up the meter, product, prices and regional discounts in Stripe.",
+    body: "Enter your URL and the AI models you use. Tokentill prices a credit from real model costs and your target margin, then sets up the meter, product, prices and regional discounts in Stripe.",
   },
   {
     icon: Plug,
     title: "Install one snippet",
-    body: "Paste the script tag into your site to give users a balance and a checkout. Meter usage from your server with one API call. Your dashboard shows the site as connected as soon as it calls RailKit.",
+    body: "Paste the script tag into your site to give users a balance and a checkout. Meter usage from your server with one API call. Your dashboard shows the site as connected as soon as it calls Tokentill.",
   },
   {
     icon: BadgeDollarSign,
@@ -38,65 +41,90 @@ const FEATURES = [
   {
     icon: Gauge,
     title: "Prices from your real costs",
-    body: "Per-model token rates for Gemini, OpenAI and Anthropic, combined with your margin target, become a single credit price and three packs.",
-  },
-  {
-    icon: ReceiptText,
-    title: "Stripe-native billing",
-    body: "Billing Meters, Checkout, credit grants, invoices and the Customer Portal — all created in your Stripe account, so the money and data stay yours.",
+    body: "Per-model token rates for Gemini, OpenAI and Anthropic, synced to current list prices, plus your margin target become a credit price, packs and monthly plans.",
   },
   {
     icon: ShieldCheck,
-    title: "Hard usage limits",
-    body: "A balance check runs before every model call. Users without credits get HTTP 402 and a top-up link instead of an unpaid request.",
+    title: "Blocked before it costs you",
+    body: "A balance check runs before every model call: HTTP 402 with a top-up link when credits run out, monthly budgets per user, and hourly caps against runaway usage.",
   },
   {
     icon: Globe2,
-    title: "Local currencies",
-    body: "Sell in USD, EUR and INR, with an automatic regional discount for India so pricing works for every market you sell into.",
+    title: "Sell outside India",
+    body: "Packs and plans priced in 11 currencies at live ECB rates, the buyer's country detected at checkout, regional discounts for six regions, and India's export and RBI rules handled for you.",
+  },
+  {
+    icon: ReceiptText,
+    title: "Stripe-native, in your account",
+    body: "Billing Meters, Checkout, credit grants, subscriptions, invoices, test clocks and signed webhooks, created in your own Stripe account with one pasted key.",
+  },
+  {
+    icon: Sparkles,
+    title: "A complete credit economy",
+    body: "Free trials and bonus credits that expire, prepaid packs, monthly plans with included credits, auto top-up on a saved card, and overage on monthly invoices.",
+  },
+  {
+    icon: ScanSearch,
+    title: "Abuse caught at payment",
+    body: "A regional discount paid with a card from another country, one card behind several accounts, usage spikes: flagged for you, with a ready-made Stripe Radar rule.",
   },
   {
     icon: Plug,
     title: "Drop-in widget",
-    body: "A balance pill and purchase sheet that works on any site. Hide the pill and call window.RailKit.open() from your own buttons.",
+    body: "A balance pill and purchase sheet that works on any site, in the buyer's currency. Hide the pill and call window.Tokentill.open() from your own buttons.",
   },
   {
     icon: Code2,
     title: "OpenAI & Gemini compatible",
-    body: "Point your existing SDK at RailKit's proxy and every request is metered automatically, with no other code changes.",
+    body: "Point your existing SDK at Tokentill's proxy and every request is metered automatically. Retries are safe with an Idempotency-Key.",
+  },
+  {
+    icon: Webhook,
+    title: "Webhooks to your server",
+    body: "Signed events when a user buys credits, runs low, tops up, starts a trial or gets flagged, so your app can react.",
   },
 ];
 
 const COMPARISON: string[][] = [
-  ["Who pays you", "Your end users", "Your customers", "Your end users", "Nobody — they bill you"],
-  ["Credit price from model cost + margin", "Yes, in the setup wizard", "Some, with configuration", "Partly", "No"],
+  ["Who pays you", "Your end users", "Your customers", "Your end users", "Nobody; they bill you"],
+  ["Credit price from model cost + margin", "Yes, synced to list prices", "Some, with configuration", "Partly", "No"],
+  ["Blocks the request when credits run out", "Yes, before the model call", "Rarely", "Some", "Budgets only"],
+  ["Prices in the buyer's currency", "11 currencies, live FX", "Some", "Rarely", "No"],
+  ["Regional pricing, checked against card country", "Built in", "Manual", "No", "No"],
+  ["Trials, packs, plans, auto top-up", "All four", "Yes", "Some", "No"],
   ["Drop-in widget for end users", "Yes", "Build your own", "Some", "No"],
-  ["Meters with your own model keys", "Yes (proxy or API)", "API only", "API only", "Yes, but no end-user billing"],
-  ["Regional pricing (India PPP)", "Built in", "Manual", "Manual", "No"],
-  ["Entitlements, plans & feature flags", "Not yet", "Yes", "Yes", "No"],
-  ["Sales tax / VAT", "Use Stripe Tax", "Varies", "Varies", "n/a"],
+  ["Runs on your own Stripe account", "Yes", "Varies", "Some", "No"],
+  ["Sales tax / VAT abroad", "Not included", "Varies", "Merchant-of-record tools do", "n/a"],
 ];
 
 const FAQ = [
   {
     q: "Do I need my own Stripe account?",
-    a: "RailKit creates every billing object — meter, product, prices, coupons — in the connected Stripe account, and payments settle there. Nothing is pooled.",
+    a: "Tokentill creates every billing object — meter, product, prices, coupons — in the connected Stripe account, and payments settle there. Nothing is pooled.",
   },
   {
     q: "Why not just use Stripe Billing directly?",
-    a: "You can — RailKit is built on it. RailKit adds the parts you'd otherwise build: turning per-model token costs into a credit price, a widget and receipt page for your users, balance checks before each model call, and a dashboard for usage and margin.",
+    a: "You can — Tokentill is built on it. Tokentill adds the parts you'd otherwise build: turning per-model token costs into a credit price, a widget and receipt page for your users, balance checks before each model call, and a dashboard for usage and margin.",
   },
   {
     q: "How do my users pay?",
-    a: "Through Stripe Checkout, in USD, EUR or INR. After paying they land on a receipt page with their new balance and a link back to your site.",
+    a: "Through Stripe Checkout, in their own currency: USD, EUR, GBP, JPY, AUD, CAD, SGD, CHF, BRL, MXN or INR. They can buy a pack, subscribe to a monthly plan, or turn on auto top-up. After paying they land on a receipt page with their new balance and a link back to your site.",
   },
   {
     q: "What happens when a user runs out of credits?",
     a: "The metering API and the proxy return HTTP 402 with a top-up URL before any model call is made, so you never pay for usage you can't bill.",
   },
   {
+    q: "Can I sell to customers outside India from an Indian Stripe account?",
+    a: "Yes. Tokentill collects the buyer's name and billing address that export payments need, charges buyers in India in INR as RBI requires, and doesn't offer saved-card charges on Indian cards, which need an e-mandate. Stripe Tax isn't available to India-based accounts, so tax abroad isn't calculated for you.",
+  },
+  {
+    q: "How do I stop people gaming regional prices?",
+    a: "Every purchase compares the card's issuing country and billing address with the country that got the discount, and flags one card paying for several accounts. Each payment also carries the claimed country as metadata, so you can block mismatches with a Stripe Radar rule.",
+  },
+  {
     q: "How do I know my site is connected?",
-    a: "Your dashboard marks a website as connected the first time its widget or server calls RailKit. You can also run an installation check that looks for the snippet on your homepage.",
+    a: "Your dashboard marks a website as connected the first time its widget or server calls Tokentill. You can also run an installation check that looks for the snippet on your homepage.",
   },
 ];
 
@@ -114,11 +142,11 @@ export default async function HomePage() {
               Built on Stripe Billing
             </p>
             <h1 className="mt-5 text-4xl font-semibold tracking-tight text-zinc-900 sm:text-5xl sm:leading-[1.08]">
-              Charge your users for AI, at the margin you choose.
+              Sell AI to the world, at the margin you choose.
             </h1>
             <p className="mt-5 max-w-xl text-lg leading-relaxed text-zinc-600">
-              RailKit turns what each model costs you into credit packs your users buy, sets up
-              Stripe for you, and gives you a drop-in checkout and a metering API. Payments land in
+              Tokentill prices every AI request from the tokens it really used, blocks it before it costs
+              you, and sells credits, plans and top-ups to buyers in 11 currencies. Everything runs on
               your own Stripe account, and your model API keys stay yours.
             </p>
             <div className="mt-8 flex flex-wrap items-center gap-3">
@@ -195,7 +223,7 @@ export default async function HomePage() {
             </h2>
             <p className="mt-3 text-zinc-600">
               The widget handles balances and checkout in the browser. Your server reports usage
-              with your secret key, and RailKit takes care of pricing, credits and Stripe.
+              with your secret key, and Tokentill takes care of pricing, credits and Stripe.
             </p>
             <ul className="mt-6 space-y-2.5 text-sm text-zinc-700">
               {[
@@ -250,13 +278,13 @@ export default async function HomePage() {
         <div className="mx-auto max-w-6xl px-5 py-20">
           <h2 className="text-3xl font-semibold tracking-tight text-zinc-900">Your money, your keys, your Stripe</h2>
           <p className="mt-3 max-w-2xl text-zinc-600">
-            RailKit is billing software, not a middleman. It never holds your revenue or resells model access.
+            Tokentill is billing software, not a middleman. It never holds your revenue or resells model access.
           </p>
           <div className="mt-10 grid gap-5 md:grid-cols-3">
             {[
               ["Payments settle in your Stripe account", "Checkout, credit grants, invoices and the Customer Portal all run on your Stripe account. Payouts follow your normal Stripe schedule."],
-              ["Bring your own model keys", "Your OpenAI, Gemini or Anthropic keys and contracts stay yours. RailKit only reads token counts to charge credits."],
-              ["Nothing is locked in", "Meters, products and prices are created in your Stripe account, so they stay there and keep working with Stripe if you stop using RailKit."],
+              ["Bring your own model keys", "Your OpenAI, Gemini or Anthropic keys and contracts stay yours. Tokentill only reads token counts to charge credits."],
+              ["Nothing is locked in", "Meters, products and prices are created in your Stripe account, so they stay there and keep working with Stripe if you stop using Tokentill."],
             ].map(([t, d]) => (
               <div key={t} className="rounded-xl border border-zinc-200 p-6">
                 <ShieldCheck className="h-5 w-5 text-emerald-600" aria-hidden="true" />
@@ -271,7 +299,7 @@ export default async function HomePage() {
       {/* Comparison */}
       <section className="border-t border-zinc-200 bg-zinc-50/60">
         <div className="mx-auto max-w-6xl px-5 py-20">
-          <h2 className="text-3xl font-semibold tracking-tight text-zinc-900">Where RailKit fits</h2>
+          <h2 className="text-3xl font-semibold tracking-tight text-zinc-900">Where Tokentill fits</h2>
           <p className="mt-3 max-w-2xl text-zinc-600">
             An honest look at the usual alternatives. Pick the tool that matches the job.
           </p>
@@ -280,7 +308,7 @@ export default async function HomePage() {
               <thead className="border-b border-zinc-200 text-zinc-500">
                 <tr>
                   <th className="px-5 py-3 font-medium"> </th>
-                  <th className="px-4 py-3 font-semibold text-zinc-900">RailKit</th>
+                  <th className="px-4 py-3 font-semibold text-zinc-900">Tokentill</th>
                   <th className="px-4 py-3 font-medium">Usage-billing platforms</th>
                   <th className="px-4 py-3 font-medium">AI billing layers</th>
                   <th className="px-4 py-3 font-medium">Model gateways</th>
@@ -312,7 +340,7 @@ export default async function HomePage() {
         <div className="mx-auto max-w-6xl px-5 py-20">
           <div className="mx-auto max-w-xl text-center">
             <h2 className="text-3xl font-semibold tracking-tight text-zinc-900">Simple pricing</h2>
-            <p className="mt-3 text-zinc-600">Free while RailKit is in beta.</p>
+            <p className="mt-3 text-zinc-600">Free while Tokentill is in beta.</p>
           </div>
           <div className="mx-auto mt-10 max-w-md rounded-2xl border border-zinc-200 bg-white p-8 shadow-sm">
             <div className="flex items-baseline gap-2">

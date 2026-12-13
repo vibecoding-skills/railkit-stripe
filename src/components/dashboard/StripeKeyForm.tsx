@@ -52,7 +52,7 @@ export function StripeKeyForm({ slug, disabledReason }: { slug: string; disabled
           onChange={(e) => setKey(e.target.value)}
         />
         <p className="mt-1.5 text-xs text-zinc-500">
-          Stored encrypted and never shown again. RailKit recreates this website&apos;s meter, prices and coupon in your
+          Stored encrypted and never shown again. Tokentill recreates this website&apos;s meter, prices and coupon in your
           account and registers a webhook there.
         </p>
       </div>

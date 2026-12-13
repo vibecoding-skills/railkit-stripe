@@ -1,4 +1,4 @@
-/** RailKit-served favicon URL (always 200: real icon or a letter-avatar fallback). */
+/** Tokentill-served favicon URL (always 200: real icon or a letter-avatar fallback). */
 export function faviconPath(domain: string): string {
   return `/api/favicon?domain=${encodeURIComponent(domain)}`;
 }

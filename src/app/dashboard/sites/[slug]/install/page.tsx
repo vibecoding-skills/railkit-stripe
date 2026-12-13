@@ -80,7 +80,7 @@ if (res.status === 402) {
       <Card>
         <CardHeader
           title="Connection status"
-          description={connected ? "Your site is talking to RailKit." : "Waiting for your site to call RailKit…"}
+          description={connected ? "Your site is talking to Tokentill." : "Waiting for your site to call Tokentill…"}
         />
         <div className="grid gap-6 p-5 md:grid-cols-[1fr_auto]">
           <ol className="space-y-4">
@@ -112,7 +112,7 @@ if (res.status === 402) {
           <CodeBlock title="HTML" code={snippet} />
           <p className="text-xs text-zinc-500">
             Prefer your own button? Add <code className="font-mono">data-pill=&quot;false&quot;</code> and call{" "}
-            <code className="font-mono">window.RailKit.open()</code>.
+            <code className="font-mono">window.Tokentill.open()</code>.
           </p>
         </div>
       </Card>
@@ -120,7 +120,7 @@ if (res.status === 402) {
       <Card>
         <CardHeader
           title="2. Report usage from your server"
-          description="Send the token counts after each AI call. RailKit deducts credits and returns 402 when a user has none left."
+          description="Send the token counts after each AI call. Tokentill deducts credits and returns 402 when a user has none left."
         />
         <div className="space-y-4 p-5">
           <div>

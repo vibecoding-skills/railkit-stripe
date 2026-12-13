@@ -64,7 +64,7 @@ export function DeleteSite({ slug, name }: { slug: string; name: string }) {
     <Card className="border-red-200">
       <CardHeader
         title="Delete website"
-        description={`Removes ${name} and its customers from RailKit. The widget and API stop working immediately. Objects already created in Stripe are kept.`}
+        description={`Removes ${name} and its customers from Tokentill. The widget and API stop working immediately. Objects already created in Stripe are kept.`}
       />
       <div className="space-y-3 p-5">
         <Label htmlFor="confirm">

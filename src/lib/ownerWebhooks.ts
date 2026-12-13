@@ -67,7 +67,7 @@ export async function notifyOwner(
     try {
       const res = await safeFetch(hook.url, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "RailKit-Signature": signature, "User-Agent": "RailKit-Webhooks/1.0" },
+        headers: { "Content-Type": "application/json", "Tokentill-Signature": signature, "User-Agent": "Tokentill-Webhooks/1.0" },
         body,
         signal: controller.signal,
       });

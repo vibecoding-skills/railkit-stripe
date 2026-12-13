@@ -1,6 +1,6 @@
 import { headers } from "next/headers";
 
-/** Public origin of this RailKit deployment, for snippets shown to users. */
+/** Public origin of this Tokentill deployment, for snippets shown to users. */
 export async function getRequestOrigin(): Promise<string> {
   const configured = process.env.NEXT_PUBLIC_APP_URL?.trim();
   const h = await headers();

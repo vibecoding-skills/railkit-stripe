@@ -46,7 +46,7 @@ export function RepriceButton({
     <div className="space-y-3 border-t border-zinc-100 px-5 py-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-[13px] text-zinc-600">
-          {pricedAt ? <>Priced at rates from <b>{pricedAt}</b>.</> : <>Priced at rates from before RailKit stored them.</>}{" "}
+          {pricedAt ? <>Priced at rates from <b>{pricedAt}</b>.</> : <>Priced at rates from before Tokentill stored them.</>}{" "}
           {liveDate && driftPercent !== null && (
             <>
               Today&apos;s rates ({liveDate}) differ by up to <b>{driftPercent.toFixed(1)}%</b>.

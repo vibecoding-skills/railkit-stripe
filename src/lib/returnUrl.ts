@@ -1,6 +1,6 @@
 /**
  * A return link is only honoured when it points back at the customer's own
- * website (or a subdomain), RailKit itself, or a local dev server.
+ * website (or a subdomain), Tokentill itself, or a local dev server.
  */
 export function allowedReturnUrl(raw: string | null | undefined, domain: string, railkitHost: string): string | null {
   if (!raw) return null;

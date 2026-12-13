@@ -21,7 +21,7 @@ export async function OPTIONS() {
 
 /**
  * Server-side proxy for the PixelMint Studio demo client.
- * Holds the RailKit project API key strictly server-side so the browser never
+ * Holds the Tokentill project API key strictly server-side so the browser never
  * sees or transmits `rk_proj_...`.
  */
 export async function POST(req: Request) {
@@ -35,7 +35,7 @@ export async function POST(req: Request) {
     );
   }
 
-  // PixelMint is one RailKit customer: its backend always bills its own project.
+  // PixelMint is one Tokentill customer: its backend always bills its own project.
   const projectSlug = (process.env.PIXELMINT_PROJECT_SLUG || "pixelmint").trim();
   const externalUserId =
     typeof body.userId === "string" ? body.userId.trim() : "";
@@ -45,7 +45,7 @@ export async function POST(req: Request) {
   if (project) pingFromServer(project);
   if (!project) {
     return gatewayJson(
-      { error: "project_not_found", message: "No RailKit project matches this slug." },
+      { error: "project_not_found", message: "No Tokentill project matches this slug." },
       { status: 404 }
     );
   }
@@ -104,7 +104,7 @@ export async function POST(req: Request) {
     return gatewayJson(
       {
         error: "missing_gemini_api_key",
-        message: "GEMINI_API_KEY is not configured on the RailKit server.",
+        message: "GEMINI_API_KEY is not configured on the Tokentill server.",
       },
       { status: 400 }
     );
@@ -131,7 +131,7 @@ export async function POST(req: Request) {
     });
 
     // End users see what they spent, not PixelMint's costs or margin — those
-    // are in the RailKit dashboard (Usage).
+    // are in the Tokentill dashboard (Usage).
     void headers;
     return gatewayJson(
       {

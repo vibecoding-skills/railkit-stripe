@@ -99,7 +99,7 @@ export default async function CustomerPage({
       <Card>
         <CardHeader
           title="Free and bonus credits"
-          description="Spent before paid credits. Unused ones expire, in RailKit and in Stripe (promotional credit grants)."
+          description="Spent before paid credits. Unused ones expire, in Tokentill and in Stripe (promotional credit grants)."
         />
         {(c.promos?.length ?? 0) === 0 ? (
           <p className="px-5 py-4 text-[13px] text-zinc-500">No trial or bonus credits yet.</p>
@@ -132,7 +132,7 @@ export default async function CustomerPage({
       <Card>
         <CardHeader
           title="Auto top-up"
-          description="Buyers opt in at checkout. RailKit charges their saved card off-session when their balance runs low."
+          description="Buyers opt in at checkout. Tokentill charges their saved card off-session when their balance runs low."
           action={
             at?.enabled ? (
               <Badge tone="green">On</Badge>

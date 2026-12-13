@@ -68,7 +68,7 @@ export function CheckInstallButton({ slug, domain }: { slug: string; domain: str
         {result === "found" && (
           <Alert tone="green">
             <span className="inline-flex items-center gap-1.5">
-              <CheckCircle2 className="h-4 w-4" aria-hidden="true" /> Found the RailKit snippet on {domain}.
+              <CheckCircle2 className="h-4 w-4" aria-hidden="true" /> Found the Tokentill snippet on {domain}.
             </span>
           </Alert>
         )}
@@ -98,7 +98,7 @@ export function WidgetPreview({ slug }: { slug: string }) {
     return () => {
       s.remove();
       document.getElementById("railkit-root")?.remove();
-      delete (window as unknown as { RailKit?: unknown }).RailKit;
+      delete (window as unknown as { Tokentill?: unknown }).Tokentill;
     };
   }, [on, slug]);
   return (

@@ -73,7 +73,7 @@ export async function fetchWebsiteMetadata(
       signal: controller.signal,
       headers: {
         "User-Agent":
-          "Mozilla/5.0 (compatible; RailKitBot/1.0; +https://railkit.dev)",
+          "Mozilla/5.0 (compatible; TokentillBot/1.0; +https://railkit.dev)",
         Accept: "text/html,application/xhtml+xml",
       },
     });

@@ -35,7 +35,7 @@ export default async function DashboardHome() {
           </div>
           <h2 className="mt-4 font-semibold text-zinc-900">No websites yet</h2>
           <p className="mx-auto mt-1.5 max-w-sm text-sm text-zinc-500">
-            Enter your website&apos;s URL. RailKit will price your credits and set up Stripe — it
+            Enter your website&apos;s URL. Tokentill will price your credits and set up Stripe — it
             takes about a minute.
           </p>
           <ButtonLink href="/dashboard/new" className="mt-6">

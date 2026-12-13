@@ -14,7 +14,7 @@ function requestOrigin(req: Request): URL | null {
 
 /**
  * A browser request from the customer's own website (embed widget / public API).
- * Calls coming from RailKit's own pages (dashboard preview, hosted checkout) don't count.
+ * Calls coming from Tokentill's own pages (dashboard preview, hosted checkout) don't count.
  */
 export function pingFromBrowser(req: Request, project: Project): void {
   try {

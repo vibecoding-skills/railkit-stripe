@@ -56,7 +56,7 @@ export async function inspectStripeKey(raw: string): Promise<StripeConnection> {
   };
 }
 
-/** Register RailKit's webhook in the owner's account; returns the connection with the secret stored. */
+/** Register Tokentill's webhook in the owner's account; returns the connection with the secret stored. */
 export async function registerWebhook(
   conn: StripeConnection,
   rawKey: string,
@@ -72,7 +72,7 @@ export async function registerWebhook(
   const ep = await stripe.webhookEndpoints.create({
     url,
     enabled_events: [...WEBHOOK_EVENTS],
-    description: "RailKit: credit fulfilment and refunds",
+    description: "Tokentill: credit fulfilment and refunds",
   });
   return { ...conn, webhookEndpointId: ep.id, webhookSecretEnc: ep.secret ? encryptSecret(ep.secret) : undefined };
 }

@@ -36,7 +36,7 @@ export default async function PricingPage({ params }: { params: Promise<{ slug: 
       <Card>
         <CardHeader
           title="Model costs"
-          description="What each model costs you. RailKit prices every request from these at your margin."
+          description="What each model costs you. Tokentill prices every request from these at your margin."
         />
         <SyncPricesButton slug={slug} syncedAt={p.modelPricesSyncedAt ?? null} />
       </Card>
@@ -88,7 +88,7 @@ export default async function PricingPage({ params }: { params: Promise<{ slug: 
         </div>
         {currencies.length < 11 && (
           <p className="border-t border-zinc-100 px-5 py-3 text-xs text-amber-700">
-            This website was priced before RailKit added JPY, AUD, CAD, SGD, CHF, BRL and MXN. Update to today&apos;s
+            This website was priced before Tokentill added JPY, AUD, CAD, SGD, CHF, BRL and MXN. Update to today&apos;s
             rates to add them.
           </p>
         )}

@@ -64,7 +64,7 @@ export async function POST(req: Request) {
         (customer.creditsRevoked ?? 0) + getRemainingCredits(customer);
 
       // Keep Stripe in sync: void the customer's still-active credit grants so
-      // the invoice preview no longer shows credit that RailKit has revoked.
+      // the invoice preview no longer shows credit that Tokentill has revoked.
       let voidedGrants = 0;
       if (
         isStripeConfigured() &&

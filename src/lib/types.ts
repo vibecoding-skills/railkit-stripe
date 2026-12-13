@@ -167,7 +167,7 @@ export interface ProjectInstallation {
   lastSeenOrigin?: string;
   /** Last time the customer's server called the metering API with the secret key. */
   lastApiCallAt?: string;
-  /** Last time RailKit found the embed snippet on the customer's homepage. */
+  /** Last time Tokentill found the embed snippet on the customer's homepage. */
   verifiedAt?: string;
   lastCheckAt?: string;
   lastCheckResult?: "found" | "not_found" | "unreachable";
@@ -202,7 +202,7 @@ export interface Project {
   regionalPricing?: RegionalPrice[];
   /** Monthly plans with included credits. */
   plans?: Plan[];
-  /** Where RailKit sends signed events for this website. */
+  /** Where Tokentill sends signed events for this website. */
   ownerWebhook?: {
     url: string;
     secretEnc: string;
@@ -303,7 +303,7 @@ export interface UsageLog {
   createdAt: string;
 }
 
-export interface RailKitStore {
+export interface TokentillStore {
   users: User[];
   projects: Project[];
   customers: ProjectCustomer[];

@@ -89,7 +89,7 @@ export interface ModelPrice {
 export class UnknownModelError extends Error {
   constructor(public modelId: string) {
     super(
-      `Model "${modelId}" has no price set for this website. Add it under Pricing in the RailKit dashboard.`
+      `Model "${modelId}" has no price set for this website. Add it under Pricing in the Tokentill dashboard.`
     );
   }
 }

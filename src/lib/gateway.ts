@@ -14,18 +14,18 @@ import type { Project, ProjectCustomer } from "./types";
 import { getRemainingCredits } from "@/lib/credits";
 
 export const GATEWAY_EXPOSE_HEADERS = [
-  "X-RailKit-Model",
-  "X-RailKit-Input-Tokens",
-  "X-RailKit-Output-Tokens",
-  "X-RailKit-Image-Output-Tokens",
-  "X-RailKit-Credits-Deducted",
-  "X-RailKit-Credits-Remaining",
-  "X-RailKit-Provider-Cost-Usd",
-  "X-RailKit-Billed-Usd",
-  "X-RailKit-Margin-Usd",
-  "X-RailKit-Stripe-Meter-Event",
-  "X-RailKit-Latency-Ms",
-  "X-RailKit-Topup-Url",
+  "X-Tokentill-Model",
+  "X-Tokentill-Input-Tokens",
+  "X-Tokentill-Output-Tokens",
+  "X-Tokentill-Image-Output-Tokens",
+  "X-Tokentill-Credits-Deducted",
+  "X-Tokentill-Credits-Remaining",
+  "X-Tokentill-Provider-Cost-Usd",
+  "X-Tokentill-Billed-Usd",
+  "X-Tokentill-Margin-Usd",
+  "X-Tokentill-Stripe-Meter-Event",
+  "X-Tokentill-Latency-Ms",
+  "X-Tokentill-Topup-Url",
 ].join(", ");
 
 export const GATEWAY_CORS_HEADERS: Record<string, string> = {
@@ -63,9 +63,9 @@ export interface GatewayAuthResult {
 }
 
 /**
- * Extracts RailKit project API key and end-user identifier from gateway headers or body.
+ * Extracts Tokentill project API key and end-user identifier from gateway headers or body.
  * Note: For OpenAI drop-in compatibility, Authorization: Bearer sk-... is the OpenAI key,
- * so we only treat Authorization as a RailKit key if it starts with `rk_proj_`.
+ * so we only treat Authorization as a Tokentill key if it starts with `rk_proj_`.
  */
 export function extractGatewayAuth(
   req: Request,
@@ -161,15 +161,15 @@ export function preFlightCheck(
       status: 402,
       latencyMs,
       headers: {
-        "X-RailKit-Credits-Remaining": "0",
-        "X-RailKit-Latency-Ms": String(latencyMs),
-        "X-RailKit-Topup-Url": topupUrl,
+        "X-Tokentill-Credits-Remaining": "0",
+        "X-Tokentill-Latency-Ms": String(latencyMs),
+        "X-Tokentill-Topup-Url": topupUrl,
       },
       body: {
         blocked: true,
         error: isRevoked ? "customer_revoked" : "insufficient_credits",
         message: !customer
-          ? `No RailKit credit balance found for user "${externalUserId}". Top up via Stripe Checkout before calling AI models.`
+          ? `No Tokentill credit balance found for user "${externalUserId}". Top up via Stripe Checkout before calling AI models.`
           : isRevoked
             ? `Access for user "${externalUserId}" has been revoked.`
             : `Insufficient ${project.creditUnitName} (0 remaining). Top up via Stripe Checkout to continue.`,
@@ -302,27 +302,27 @@ export async function settleGatewayUsage({
   });
 
   const headers: Record<string, string> = {
-    "X-RailKit-Model": modelId,
-    "X-RailKit-Input-Tokens": String(safeIn),
-    "X-RailKit-Output-Tokens": String(safeOut),
-    "X-RailKit-Credits-Deducted": String(creditsDeducted),
-    "X-RailKit-Credits-Remaining": String(remainingCredits),
-    "X-RailKit-Provider-Cost-Usd": valuation.providerCostUsd.toFixed(6),
-    "X-RailKit-Billed-Usd": valuation.billedUsd.toFixed(6),
-    "X-RailKit-Margin-Usd": valuation.marginUsd.toFixed(6),
-    "X-RailKit-Stripe-Meter-Event": stripeMeterEventId ?? "local_only",
-    "X-RailKit-Latency-Ms": String(latencyMs),
+    "X-Tokentill-Model": modelId,
+    "X-Tokentill-Input-Tokens": String(safeIn),
+    "X-Tokentill-Output-Tokens": String(safeOut),
+    "X-Tokentill-Credits-Deducted": String(creditsDeducted),
+    "X-Tokentill-Credits-Remaining": String(remainingCredits),
+    "X-Tokentill-Provider-Cost-Usd": valuation.providerCostUsd.toFixed(6),
+    "X-Tokentill-Billed-Usd": valuation.billedUsd.toFixed(6),
+    "X-Tokentill-Margin-Usd": valuation.marginUsd.toFixed(6),
+    "X-Tokentill-Stripe-Meter-Event": stripeMeterEventId ?? "local_only",
+    "X-Tokentill-Latency-Ms": String(latencyMs),
   };
 
   if (topupUrl) {
-    headers["X-RailKit-Topup-Url"] = topupUrl;
+    headers["X-Tokentill-Topup-Url"] = topupUrl;
   }
 
   await maybeLowBalance(project, customer.externalUserId, remainingCredits + creditsDeducted, remainingCredits);
   const topUp = await topUpIfLow(project, customer.externalUserId);
   if (topUp?.charged) {
-    headers["X-RailKit-Auto-Top-Up"] = String(topUp.credits);
-    headers["X-RailKit-Credits-Remaining"] = String(remainingCredits + (topUp.credits ?? 0));
+    headers["X-Tokentill-Auto-Top-Up"] = String(topUp.credits);
+    headers["X-Tokentill-Credits-Remaining"] = String(remainingCredits + (topUp.credits ?? 0));
   }
 
   return {

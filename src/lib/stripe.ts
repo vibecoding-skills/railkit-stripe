@@ -19,7 +19,7 @@ export function getStripe(): Stripe {
     stripeInstance = new Stripe(process.env.STRIPE_SECRET_KEY!.trim(), {
       typescript: true,
       appInfo: {
-        name: "RailKit",
+        name: "Tokentill",
         version: "0.1.0",
       },
     });
@@ -30,12 +30,12 @@ export function getStripe(): Stripe {
 const clients = new Map<string, { blob: string; client: Stripe }>();
 
 function newClient(key: string): Stripe {
-  return new Stripe(key, { typescript: true, appInfo: { name: "RailKit", version: "0.2.0" } });
+  return new Stripe(key, { typescript: true, appInfo: { name: "Tokentill", version: "0.2.0" } });
 }
 
 /**
  * The Stripe client for a website: the owner's own account when they connected
- * one, otherwise RailKit's account.
+ * one, otherwise Tokentill's account.
  */
 export function stripeFor(project?: { id?: string; stripeConnection?: StripeConnection } | null): Stripe {
   const conn = project?.stripeConnection;

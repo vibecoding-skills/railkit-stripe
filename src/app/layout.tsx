@@ -16,11 +16,11 @@ const jetbrainsMono = JetBrains_Mono({
 
 export const metadata: Metadata = {
   title: {
-    default: "RailKit — Usage billing for AI products",
-    template: "%s · RailKit",
+    default: "Tokentill — Usage billing for AI products",
+    template: "%s · Tokentill",
   },
   description:
-    "Sell AI usage as credits. RailKit prices your model costs, sets up Stripe billing, and gives you a drop-in checkout and metering API.",
+    "Sell AI usage as credits. Tokentill prices your model costs, sets up Stripe billing, and gives you a drop-in checkout and metering API.",
 };
 
 export default function RootLayout({

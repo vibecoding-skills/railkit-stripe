@@ -77,7 +77,7 @@ export function OwnerWebhookForm({
         </div>
         <p className="mt-1.5 text-xs text-zinc-500">
           Events: credits.purchased, balance.low, topup.succeeded, topup.failed, buyer.flagged, trial.started. Each
-          request is signed: <code className="font-mono">RailKit-Signature: t=…,v1=HMAC-SHA256(secret, "t.body")</code>.
+          request is signed: <code className="font-mono">Tokentill-Signature: t=…,v1=HMAC-SHA256(secret, "t.body")</code>.
         </p>
       </div>
       {secret && (

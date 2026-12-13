@@ -32,7 +32,7 @@ export async function POST(req: Request, ctx: Ctx) {
 
   if (body.test === true) {
     if (!auth.project.ownerWebhook) return NextResponse.json({ error: "Add a webhook URL first." }, { status: 400 });
-    const r = await notifyOwner(auth.project, "test", { message: "Test event from RailKit" });
+    const r = await notifyOwner(auth.project, "test", { message: "Test event from Tokentill" });
     return NextResponse.json({ result: r });
   }
 

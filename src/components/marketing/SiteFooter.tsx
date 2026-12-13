@@ -30,7 +30,7 @@ export function SiteFooter() {
       </div>
       <div className="border-t border-zinc-200">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-5 py-5 text-xs text-zinc-500">
-          <span>© {new Date().getFullYear()} RailKit</span>
+          <span>© {new Date().getFullYear()} Tokentill</span>
           <span>Payments processed by Stripe</span>
         </div>
       </div>

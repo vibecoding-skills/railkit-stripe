@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-/** Public API exposed by the RailKit embed script (`/api/embed.js`). */
-export interface RailKitApi {
+/** Public API exposed by the Tokentill embed script (`/api/embed.js`). */
+export interface TokentillApi {
   open: () => void;
   close: () => void;
   refresh: () => Promise<void>;
@@ -11,17 +11,17 @@ export interface RailKitApi {
   getBalance: () => number | null;
 }
 
-export interface RailKitBalanceDetail {
+export interface TokentillBalanceDetail {
   remainingCredits: number | null;
   userId?: string;
 }
 
 declare global {
   interface Window {
-    RailKit?: RailKitApi;
+    Tokentill?: TokentillApi;
   }
   interface WindowEventMap {
-    "railkit:balance": CustomEvent<RailKitBalanceDetail>;
+    "railkit:balance": CustomEvent<TokentillBalanceDetail>;
   }
 }
 
@@ -29,11 +29,11 @@ const SCRIPT_ID = "pixelmint-railkit-embed";
 const PROJECT_SLUG = "pixelmint";
 
 /**
- * Loads the RailKit credits widget once and keeps it pointed at the signed-in
+ * Loads the Tokentill credits widget once and keeps it pointed at the signed-in
  * PixelMint user. Returns the live balance plus helpers to open the purchase
  * sheet and refresh the balance.
  */
-export function useRailKit(user: { id: string; email: string } | null) {
+export function useTokentill(user: { id: string; email: string } | null) {
   const [balance, setBalance] = useState<number | null>(null);
   const [ready, setReady] = useState(false);
   const userIdRef = useRef<string>("");
@@ -42,7 +42,7 @@ export function useRailKit(user: { id: string; email: string } | null) {
   // Balance events from the widget. Ignore events for a different user (e.g.
   // a late response that arrives right after switching accounts).
   useEffect(() => {
-    const onBalance = (event: CustomEvent<RailKitBalanceDetail>) => {
+    const onBalance = (event: CustomEvent<TokentillBalanceDetail>) => {
       const detail = event.detail;
       if (!userIdRef.current) return;
       if (detail.userId !== undefined && detail.userId !== userIdRef.current) return;
@@ -62,15 +62,15 @@ export function useRailKit(user: { id: string; email: string } | null) {
 
     if (!userId) {
       // Signed out: detach the widget from the previous user, if loaded.
-      if (window.RailKit) void window.RailKit.setUser("", "");
+      if (window.Tokentill) void window.Tokentill.setUser("", "");
       return;
     }
 
-    if (window.RailKit) {
+    if (window.Tokentill) {
       // Script already loaded (same page session): switch user. This also
       // re-fetches the balance, so returning from checkout shows new credits.
       setReady(true);
-      void window.RailKit.setUser(userId, email);
+      void window.Tokentill.setUser(userId, email);
       return;
     }
 
@@ -86,7 +86,7 @@ export function useRailKit(user: { id: string; email: string } | null) {
     script.setAttribute("data-pill", "false");
     script.onload = () => {
       setReady(true);
-      const rk = window.RailKit;
+      const rk = window.Tokentill;
       if (!rk) return;
       // The user may have changed while the script was downloading.
       if (userIdRef.current && userIdRef.current !== userId) {
@@ -100,15 +100,15 @@ export function useRailKit(user: { id: string; email: string } | null) {
   }, [userId, email]);
 
   const openStore = useCallback((fallbackUrl?: string) => {
-    if (window.RailKit) {
-      window.RailKit.open();
+    if (window.Tokentill) {
+      window.Tokentill.open();
     } else if (fallbackUrl) {
       window.location.href = fallbackUrl;
     }
   }, []);
 
   const refresh = useCallback(async () => {
-    if (window.RailKit) await window.RailKit.refresh();
+    if (window.Tokentill) await window.Tokentill.refresh();
   }, []);
 
   return { balance, setBalance, ready, openStore, refresh };

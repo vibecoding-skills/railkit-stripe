@@ -10,7 +10,7 @@ import {
 } from "react";
 import Link from "next/link";
 import { AlertCircle, ImageOff, LogOut, RotateCcw, Sparkles, Wand2, Zap } from "lucide-react";
-import { useRailKit } from "./pixelmint/railkit";
+import { useTokentill } from "./pixelmint/railkit";
 import {
   Lightbox,
   OutOfCreditsDialog,
@@ -195,7 +195,7 @@ export default function PixelMintClient() {
 
   const userId = user ? userIdFromEmail(user.email) : "";
   const railkitUser = user ? { id: userId, email: user.email } : null;
-  const { balance, setBalance, openStore, refresh } = useRailKit(railkitUser);
+  const { balance, setBalance, openStore, refresh } = useTokentill(railkitUser);
 
   // Restore account + session gallery after mount (client-only storage).
   useEffect(() => {
@@ -228,7 +228,7 @@ export default function PixelMintClient() {
   const buyCredits = useCallback(
     async (fallbackUrl?: string) => {
       setOutOfCredits(null);
-      for (let i = 0; i < 15 && !window.RailKit; i++) {
+      for (let i = 0; i < 15 && !window.Tokentill; i++) {
         await new Promise((r) => window.setTimeout(r, 200));
       }
       openStore(fallbackUrl);

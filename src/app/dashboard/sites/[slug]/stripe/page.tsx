@@ -47,10 +47,10 @@ export default async function StripePage({ params }: { params: Promise<{ slug: s
           description={
             conn
               ? `Your own account (${conn.keyType} key ending ${conn.keyLast4}${conn.webhookEndpointId ? ", webhook registered" : ""}). Payments settle to you.`
-              : "RailKit's test account. Connect your own below so payments settle to you."
+              : "Tokentill's test account. Connect your own below so payments settle to you."
           }
           action={
-            conn ? <Badge tone="green">Your account</Badge> : account.connected ? <Badge tone="amber">RailKit test account</Badge> : <Badge tone="red">Not connected</Badge>
+            conn ? <Badge tone="green">Your account</Badge> : account.connected ? <Badge tone="amber">Tokentill test account</Badge> : <Badge tone="red">Not connected</Badge>
           }
         />
         <div className="grid gap-4 px-5 py-4 text-[13px] sm:grid-cols-3">
@@ -73,13 +73,13 @@ export default async function StripePage({ params }: { params: Promise<{ slug: s
         <Card>
           <CardHeader
             title="Use your own Stripe account"
-            description="Bring a secret or restricted key; RailKit sets everything up in your account."
+            description="Bring a secret or restricted key; Tokentill sets everything up in your account."
           />
           <StripeKeyForm
             slug={slug}
             disabledReason={
               hasCustomers
-                ? "This website already has customers in RailKit's test account, so it stays there. Add a new website and choose “My own Stripe account” to use yours."
+                ? "This website already has customers in Tokentill's test account, so it stays there. Add a new website and choose “My own Stripe account” to use yours."
                 : undefined
             }
           />
@@ -88,7 +88,7 @@ export default async function StripePage({ params }: { params: Promise<{ slug: s
       <Card>
         <CardHeader
           title="Stop regional-discount abuse at payment time"
-          description="Every RailKit payment carries the buyer's claimed country and discount as metadata. Add this rule in Stripe Radar (Radar for Fraud Teams) to review payments where the card's country doesn't match."
+          description="Every Tokentill payment carries the buyer's claimed country and discount as metadata. Add this rule in Stripe Radar (Radar for Fraud Teams) to review payments where the card's country doesn't match."
         />
         <div className="flex items-center justify-between gap-3 px-5 py-4">
           <code className="block overflow-x-auto whitespace-nowrap rounded-md bg-zinc-50 px-3 py-2 font-mono text-[12px] text-zinc-800">
@@ -104,7 +104,7 @@ export default async function StripePage({ params }: { params: Promise<{ slug: s
           </a>
         </div>
         <p className="border-t border-zinc-100 px-5 py-3 text-xs text-zinc-500">
-          RailKit also checks every purchase itself and flags the buyer when neither the card nor the billing address
+          Tokentill also checks every purchase itself and flags the buyer when neither the card nor the billing address
           matches the discounted country, or when one card pays for several accounts.
         </p>
       </Card>

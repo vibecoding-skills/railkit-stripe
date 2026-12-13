@@ -4,7 +4,7 @@ import path from "path";
 import type {
   Project,
   ProjectCustomer,
-  RailKitStore,
+  TokentillStore,
   UsageLog,
   User,
 } from "./types";
@@ -18,7 +18,7 @@ const DATA_DIR =
     : path.join(process.cwd(), ".data"));
 const DATA_FILE = path.join(DATA_DIR, "railkit-v2.json");
 
-function createInitialStore(): RailKitStore {
+function createInitialStore(): TokentillStore {
   return {
     users: [],
     projects: [],
@@ -35,7 +35,7 @@ function ensureDataDir(): void {
   }
 }
 
-export function readStore(): RailKitStore {
+export function readStore(): TokentillStore {
   ensureDataDir();
   if (!fs.existsSync(DATA_FILE)) {
     const initial = createInitialStore();
@@ -44,7 +44,7 @@ export function readStore(): RailKitStore {
   }
   try {
     const raw = fs.readFileSync(DATA_FILE, "utf8");
-    const parsed = JSON.parse(raw) as Partial<RailKitStore>;
+    const parsed = JSON.parse(raw) as Partial<TokentillStore>;
     return {
       users: Array.isArray(parsed.users) ? parsed.users : [],
       projects: Array.isArray(parsed.projects)
@@ -69,7 +69,7 @@ export function readStore(): RailKitStore {
   }
 }
 
-export function writeStore(store: RailKitStore): void {
+export function writeStore(store: TokentillStore): void {
   ensureDataDir();
   store.updatedAt = new Date().toISOString();
   const tmpFile = `${DATA_FILE}.${process.pid}.${Date.now()}.${crypto
@@ -438,7 +438,7 @@ export function listProjectsForOwner(ownerId: string | null): Project[] {
 const HEARTBEAT_WRITE_INTERVAL_MS = 5 * 60 * 1000;
 
 /**
- * Records that a customer's website called RailKit. Throttled so the shared
+ * Records that a customer's website called Tokentill. Throttled so the shared
  * JSON store is written at most once every few minutes per project.
  */
 export function recordInstallationPing(

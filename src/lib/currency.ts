@@ -1,5 +1,5 @@
 /**
- * Currencies RailKit prices in, and which one a buyer sees.
+ * Currencies Tokentill prices in, and which one a buyer sees.
  * Rates for all of them come from the ECB reference feed (see fx.ts).
  */
 export const CURRENCIES = ["usd", "eur", "gbp", "jpy", "aud", "cad", "sgd", "chf", "brl", "mxn", "inr"] as const;

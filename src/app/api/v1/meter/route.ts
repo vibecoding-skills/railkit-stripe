@@ -37,7 +37,7 @@ async function handleMeter(req: Request, idemKey: string | null) {
     return corsJson(
       {
         error: "invalid_api_key",
-        message: "No RailKit project matches this API key.",
+        message: "No Tokentill project matches this API key.",
       },
       { status: 401 }
     );

@@ -1,7 +1,7 @@
 import crypto from "crypto";
 
 /**
- * AES-256-GCM for secrets RailKit must store (owners' Stripe keys and webhook
+ * AES-256-GCM for secrets Tokentill must store (owners' Stripe keys and webhook
  * secrets). The key comes from RAILKIT_ENCRYPTION_KEY, or is derived from the
  * session secret / admin token when that isn't set.
  */

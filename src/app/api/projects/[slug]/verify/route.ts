@@ -7,7 +7,7 @@ import { safeFetch } from "@/lib/safeFetch";
 export const dynamic = "force-dynamic";
 
 /**
- * "Check installation": fetch the customer's homepage and look for the RailKit
+ * "Check installation": fetch the customer's homepage and look for the Tokentill
  * embed snippet for this website.
  */
 export async function POST(req: Request, ctx: { params: Promise<{ slug: string }> }) {
@@ -24,7 +24,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ slug: string }
     const res = await safeFetch(project.websiteUrl, {
       signal: controller.signal,
       headers: {
-        "User-Agent": "Mozilla/5.0 (compatible; RailKitInstallCheck/1.0)",
+        "User-Agent": "Mozilla/5.0 (compatible; TokentillInstallCheck/1.0)",
         Accept: "text/html,application/xhtml+xml",
       },
     });

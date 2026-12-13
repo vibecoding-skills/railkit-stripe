@@ -32,7 +32,7 @@ export async function generateMetadata({
 
 /**
  * Only allow returning to the customer's own site (or its subdomains), the
- * RailKit host itself, or localhost. Anything else is ignored so the hosted
+ * Tokentill host itself, or localhost. Anything else is ignored so the hosted
  * page can't be used as an open redirect.
  */
 function getSafeReturnUrl(

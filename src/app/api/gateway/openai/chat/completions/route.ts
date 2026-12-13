@@ -67,7 +67,7 @@ export async function POST(req: Request) {
         error: {
           type: "authentication_error",
           code: "invalid_railkit_key",
-          message: "No RailKit project matches this API key.",
+          message: "No Tokentill project matches this API key.",
         },
       },
       { status: 401 }
@@ -176,7 +176,7 @@ export async function POST(req: Request) {
     );
   }
 
-  // Strip RailKit-only fields before forwarding to OpenAI
+  // Strip Tokentill-only fields before forwarding to OpenAI
   const forwardPayload = { ...body };
   delete forwardPayload.userId;
 
@@ -226,7 +226,7 @@ export async function POST(req: Request) {
       idempotencyKey: idemKey,
     });
 
-    // Return exact OpenAI JSON response + X-RailKit-* telemetry headers
+    // Return exact OpenAI JSON response + X-Tokentill-* telemetry headers
     return gatewayJson(openaiData, {
       status: 200,
       headers,
