@@ -32,17 +32,37 @@ export async function GET(req: Request) {
 
   var state = {
     open: false, loading: false, checkingOut: null, error: null, data: null,
-    region: guessRegion(),
+    country: (el && el.getAttribute('data-country')) || guessCountry(),
+    currency: (el && el.getAttribute('data-currency')) || '',
+    autoTopUp: false,
     userId: el ? (el.getAttribute('data-user') || '') : '',
     email: el ? (el.getAttribute('data-email') || '') : '',
     showPill: !el || el.getAttribute('data-pill') !== 'false'
   };
 
-  function guessRegion(){
+  // Buyer's country from their time zone (then browser language), used for
+  // currency and regional pricing. Checkout still collects the real address.
+  var TZ = {'Asia/Kolkata':'IN','Asia/Calcutta':'IN','Europe/London':'GB','Europe/Dublin':'IE','Europe/Berlin':'DE','Europe/Paris':'FR',
+    'Europe/Madrid':'ES','Europe/Rome':'IT','Europe/Amsterdam':'NL','Europe/Brussels':'BE','Europe/Vienna':'AT','Europe/Lisbon':'PT',
+    'Europe/Helsinki':'FI','Europe/Athens':'GR','Europe/Zurich':'CH','Europe/Stockholm':'SE','Europe/Oslo':'NO','Europe/Copenhagen':'DK',
+    'Europe/Warsaw':'PL','Europe/Prague':'CZ','Europe/Kyiv':'UA','Europe/Kiev':'UA','Europe/Istanbul':'TR','Asia/Tokyo':'JP',
+    'Asia/Singapore':'SG','Asia/Jakarta':'ID','Asia/Manila':'PH','Asia/Bangkok':'TH','Asia/Ho_Chi_Minh':'VN','Asia/Kuala_Lumpur':'MY',
+    'Asia/Karachi':'PK','Asia/Dhaka':'BD','Asia/Colombo':'LK','Asia/Kathmandu':'NP','Asia/Dubai':'AE','Asia/Seoul':'KR','Asia/Shanghai':'CN',
+    'Asia/Hong_Kong':'HK','Asia/Taipei':'TW','Australia/Sydney':'AU','Australia/Melbourne':'AU','Australia/Brisbane':'AU','Australia/Perth':'AU',
+    'Pacific/Auckland':'NZ','America/Toronto':'CA','America/Vancouver':'CA','America/Sao_Paulo':'BR','America/Mexico_City':'MX',
+    'America/Argentina/Buenos_Aires':'AR','America/Bogota':'CO','America/Santiago':'CL','America/Lima':'PE','Africa/Lagos':'NG',
+    'Africa/Nairobi':'KE','Africa/Johannesburg':'ZA','Africa/Cairo':'EG','Africa/Accra':'GH','Africa/Casablanca':'MA'};
+  var COUNTRIES = [['US','United States'],['GB','United Kingdom'],['DE','Germany'],['FR','France'],['ES','Spain'],['IT','Italy'],
+    ['NL','Netherlands'],['IE','Ireland'],['CH','Switzerland'],['JP','Japan'],['AU','Australia'],['CA','Canada'],['SG','Singapore'],
+    ['BR','Brazil'],['MX','Mexico'],['AR','Argentina'],['ID','Indonesia'],['PH','Philippines'],['VN','Vietnam'],['NG','Nigeria'],
+    ['KE','Kenya'],['ZA','South Africa'],['PK','Pakistan'],['BD','Bangladesh'],['TR','Turkey'],['UA','Ukraine'],['AE','United Arab Emirates'],['IN','India']];
+  function guessCountry(){
     try {
       var tz = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
-      if (tz.indexOf('Asia/Kolkata') === 0 || tz.indexOf('Asia/Calcutta') === 0) return 'IN';
-      if (tz.indexOf('Europe/') === 0) return 'EU';
+      if (TZ[tz]) return TZ[tz];
+      if (tz.indexOf('America/') === 0 || tz.indexOf('US/') === 0) return 'US';
+      var lang = (navigator.language || '').split('-')[1];
+      if (lang && lang.length === 2) return lang.toUpperCase();
     } catch (e) {}
     return 'US';
   }
@@ -57,16 +77,11 @@ export async function GET(req: Request) {
   function esc(v){ return String(v == null ? '' : v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
   function money(amount, currency){
     try {
-      return new Intl.NumberFormat(currency === 'INR' ? 'en-IN' : 'en-US', {
+      return new Intl.NumberFormat(currency === 'INR' ? 'en-IN' : (navigator.language || 'en-US'), {
         style: 'currency', currency: currency,
         minimumFractionDigits: amount % 1 === 0 ? 0 : 2, maximumFractionDigits: 2
       }).format(amount);
     } catch (e) { return currency + ' ' + amount.toFixed(2); }
-  }
-  function packPrice(pack, region, ppp){
-    if (region === 'EU') return money(Number(pack.priceEur || 0), 'EUR');
-    if (region === 'IN') return money(Math.round(Number(pack.priceInr || 0) * (1 - (ppp || 0) / 100)), 'INR');
-    return money(Number(pack.priceUsd || 0), 'USD');
   }
   function emit(){
     try {
@@ -80,15 +95,25 @@ export async function GET(req: Request) {
   function fetchBalance(){
     state.loading = true; render();
     var url = apiBase + '/api/v1/balance?projectSlug=' + encodeURIComponent(projectSlug) +
-      (state.userId ? '&userId=' + encodeURIComponent(state.userId) : '');
+      (state.userId ? '&userId=' + encodeURIComponent(state.userId) : '') +
+      '&country=' + encodeURIComponent(state.country || '') + (state.currency ? '&currency=' + encodeURIComponent(state.currency) : '');
     return fetch(url).then(function(r){ return r.json().then(function(d){ return { ok: r.ok, d: d }; }); })
       .then(function(res){
         state.loading = false;
-        if (res.ok) { state.data = res.d; state.error = null; }
+        if (res.ok) {
+          state.data = res.d; state.error = null;
+          if (res.d.pricing) state.currency = res.d.pricing.currency;
+        }
         else state.error = res.d.message || res.d.error || 'Could not load credits.';
         render(); emit();
       })
       .catch(function(){ state.loading = false; state.error = 'Could not reach the billing service.'; render(); });
+  }
+
+  function topUpThreshold(packId){
+    var pr = state.data && state.data.pricing;
+    var p = pr ? pr.packs.filter(function(x){ return x.id === packId; })[0] : null;
+    return p ? Math.max(1, Math.round(p.credits * 0.1)) : 0;
   }
 
   function startCheckout(packId){
@@ -101,7 +126,8 @@ export async function GET(req: Request) {
     fetch(apiBase + '/api/v1/checkout', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        projectSlug: projectSlug, packId: packId, region: state.region,
+        projectSlug: projectSlug, packId: packId, country: state.country, currency: state.currency,
+        autoTopUpBelow: state.autoTopUp ? topUpThreshold(packId) : undefined,
         userId: state.userId || state.email, email: state.email || undefined,
         returnUrl: window.location.href.split('#')[0]
       })
@@ -132,12 +158,24 @@ export async function GET(req: Request) {
         html += '<div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:14px;"><span style="font-size:12px;color:#64748b;">Current balance</span>';
         html += '<span style="font-size:15px;font-weight:600;font-variant-numeric:tabular-nums;">' + balance.toLocaleString() + ' ' + esc(unit) + '</span></div>';
       }
-      html += '<div role="radiogroup" aria-label="Currency" style="display:flex;gap:4px;background:#f1f5f9;padding:3px;border-radius:10px;margin-bottom:12px;">';
-      [['US','USD'],['EU','EUR'],['IN','INR']].forEach(function(r){
-        var on = state.region === r[0];
-        html += '<button data-region="' + r[0] + '" role="radio" aria-checked="' + on + '" style="flex:1;border:none;padding:6px 0;font-size:12px;font-weight:600;border-radius:8px;cursor:pointer;background:' + (on ? '#fff' : 'transparent') + ';color:' + (on ? '#0f172a' : '#64748b') + ';box-shadow:' + (on ? '0 1px 2px rgba(15,23,42,0.12)' : 'none') + ';">' + r[1] + '</button>';
-      });
-      html += '</div>';
+      var pricing = state.data && state.data.pricing;
+      if (pricing) {
+        html += '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;"><span style="font-size:12px;color:#64748b;">Buying from</span>';
+        html += '<select id="rk-country" aria-label="Country" style="border:1px solid #cbd5e1;border-radius:8px;padding:5px 8px;font-size:12px;color:#0f172a;background:#fff;max-width:60%;">';
+        var known = false;
+        COUNTRIES.forEach(function(c){ if (c[0] === state.country) known = true; });
+        if (!known) html += '<option value="' + esc(state.country) + '" selected>' + esc(state.country) + '</option>';
+        COUNTRIES.forEach(function(c){ html += '<option value="' + c[0] + '"' + (c[0] === state.country ? ' selected' : '') + '>' + c[1] + '</option>'; });
+        html += '</select></div>';
+        html += '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px;">';
+        html += '<span style="font-size:12px;color:#64748b;">' + (pricing.region ? 'Regional price · ' + esc(pricing.region.name) + ' · ' + pricing.region.percentOff + '% off' : 'Prices in your currency') + '</span>';
+        html += '<select id="rk-currency" aria-label="Currency" style="border:1px solid #cbd5e1;border-radius:8px;padding:5px 8px;font-size:12px;font-weight:600;color:#0f172a;background:#fff;">';
+        pricing.currencies.forEach(function(c){
+          if (pricing.country === 'IN' && c !== 'inr') return;
+          html += '<option value="' + c + '"' + (c === pricing.currency ? ' selected' : '') + '>' + c.toUpperCase() + '</option>';
+        });
+        html += '</select></div>';
+      }
       if (!state.userId) {
         html += '<label for="rk-email" style="display:block;font-size:12px;font-weight:600;color:#334155;margin-bottom:4px;">Your email</label>';
         html += '<input id="rk-email" type="email" autocomplete="email" placeholder="you@example.com" value="' + esc(state.email) + '" style="box-sizing:border-box;width:100%;border:1px solid #cbd5e1;border-radius:10px;padding:9px 12px;font-size:14px;margin-bottom:12px;color:#0f172a;" />';
@@ -146,13 +184,25 @@ export async function GET(req: Request) {
       if (!proj) {
         html += '<div style="padding:20px 0;text-align:center;font-size:13px;color:#64748b;">Loading…</div>';
       } else {
-        proj.packs.forEach(function(pack){
+        var qp = (pricing && pricing.packs) || [];
+        qp.forEach(function(pack){
           var busy = state.checkingOut === pack.id;
           html += '<button data-pack="' + esc(pack.id) + '"' + (state.checkingOut ? ' disabled' : '') + ' style="width:100%;display:flex;align-items:center;justify-content:space-between;gap:12px;text-align:left;background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:12px 14px;margin-bottom:8px;cursor:pointer;color:#0f172a;opacity:' + (state.checkingOut && !busy ? '0.5' : '1') + ';">';
           html += '<span><span style="display:block;font-size:14px;font-weight:600;">' + Number(pack.credits).toLocaleString() + ' ' + esc(unit) + '</span>';
-          html += '<span style="display:block;font-size:12px;color:#64748b;">' + esc(pack.name) + (state.region === 'IN' && proj.geoPppDiscountPercent ? ' · ' + proj.geoPppDiscountPercent + '% regional discount' : '') + '</span></span>';
-          html += '<span style="font-size:14px;font-weight:600;white-space:nowrap;">' + (busy ? 'Redirecting…' : packPrice(pack, state.region, proj.geoPppDiscountPercent)) + '</span></button>';
+          html += '<span style="display:block;font-size:12px;color:#64748b;">' + esc(pack.name) + '</span></span>';
+          html += '<span style="text-align:right;white-space:nowrap;">';
+          if (pack.finalAmount < pack.amount) html += '<span style="display:block;font-size:11px;color:#94a3b8;text-decoration:line-through;">' + money(pack.amount, pack.currency.toUpperCase()) + '</span>';
+          html += '<span style="font-size:14px;font-weight:600;">' + (busy ? 'Redirecting…' : money(pack.finalAmount, pack.currency.toUpperCase())) + '</span></span></button>';
         });
+        if (pricing && pricing.autoTopUpAvailable) {
+          html += '<label style="display:flex;gap:8px;align-items:flex-start;font-size:12px;color:#334155;margin:4px 0 2px;cursor:pointer;"><input id="rk-autotopup" type="checkbox"' + (state.autoTopUp ? ' checked' : '') + ' style="margin-top:2px;" />';
+          html += '<span>Auto top-up: save my card and buy the same pack again when my balance drops below 10% of it. Turn off any time.</span></label>';
+        } else if (pricing && pricing.currency === 'inr') {
+          html += '<div style="font-size:11px;color:#94a3b8;margin-top:4px;">Auto top-up isn&#39;t offered on INR: Indian cards need an RBI e-mandate for saved-card charges.</div>';
+        }
+        if (state.data && state.data.autoTopUp) {
+          html += '<div style="font-size:11px;color:#047857;margin-top:6px;">Auto top-up is on: ' + Number(state.data.autoTopUp.credits).toLocaleString() + ' ' + esc(unit) + ' when below ' + Number(state.data.autoTopUp.thresholdCredits).toLocaleString() + '.</div>';
+        }
       }
       html += '<div style="margin-top:6px;font-size:11px;color:#94a3b8;text-align:center;">Secure payment by Stripe · Billing by RailKit</div>';
       html += '</div></div></div>';
@@ -173,9 +223,12 @@ export async function GET(req: Request) {
     if (back) back.onclick = function(e){ if (e.target === back) api.close(); };
     var emailInput = root.querySelector('#rk-email');
     if (emailInput) emailInput.oninput = function(){ state.email = emailInput.value.trim(); };
-    Array.prototype.forEach.call(root.querySelectorAll('[data-region]'), function(b){
-      b.onclick = function(){ state.region = b.getAttribute('data-region') || 'US'; render(); };
-    });
+    var ctry = root.querySelector('#rk-country');
+    if (ctry) ctry.onchange = function(){ state.country = ctry.value; state.currency = ''; fetchBalance(); };
+    var cur = root.querySelector('#rk-currency');
+    if (cur) cur.onchange = function(){ state.currency = cur.value; fetchBalance(); };
+    var at = root.querySelector('#rk-autotopup');
+    if (at) at.onchange = function(){ state.autoTopUp = at.checked; };
     Array.prototype.forEach.call(root.querySelectorAll('[data-pack]'), function(b){
       b.onclick = function(){ var id = b.getAttribute('data-pack'); if (id) startCheckout(id); };
     });

@@ -6,7 +6,9 @@ import {
   findProjectCustomer,
   settleCustomerCredits,
 } from "./store";
-import { getStripe, isStripeConfigured } from "./stripe";
+import { canBill, stripeFor } from "./stripe";
+import { topUpIfLow } from "./autoTopUp";
+import { meterIdentifier } from "./idempotency";
 import type { Project, ProjectCustomer } from "./types";
 import { getRemainingCredits } from "@/lib/credits";
 
@@ -194,6 +196,8 @@ export interface SettleGatewayInput {
   outputTokens: number;
   latencyMs: number;
   topupUrl?: string;
+  /** Caller's Idempotency-Key; reused as the Stripe meter event identifier. */
+  idempotencyKey?: string | null;
 }
 
 export interface GatewayBillingTelemetry {
@@ -223,6 +227,7 @@ export async function settleGatewayUsage({
   outputTokens,
   latencyMs,
   topupUrl,
+  idempotencyKey,
 }: SettleGatewayInput): Promise<{
   telemetry: GatewayBillingTelemetry;
   headers: Record<string, string>;
@@ -256,10 +261,10 @@ export async function settleGatewayUsage({
   let stripeMeterEventId: string | null = null;
   let stripeNote: string | undefined;
 
-  if (isStripeConfigured() && customer.stripeCustomerId) {
+  if (canBill(project) && customer.stripeCustomerId) {
     try {
-      const stripe = getStripe();
-      const identifier = crypto.randomUUID();
+      const stripe = stripeFor(project);
+      const identifier = meterIdentifier(project.id, idempotencyKey ?? null);
       const meterEvent = await stripe.billing.meterEvents.create({
         event_name: project.stripe.meterEventName,
         identifier,
@@ -310,6 +315,12 @@ export async function settleGatewayUsage({
 
   if (topupUrl) {
     headers["X-RailKit-Topup-Url"] = topupUrl;
+  }
+
+  const topUp = await topUpIfLow(project, customer.externalUserId);
+  if (topUp?.charged) {
+    headers["X-RailKit-Auto-Top-Up"] = String(topUp.credits);
+    headers["X-RailKit-Credits-Remaining"] = String(remainingCredits + (topUp.credits ?? 0));
   }
 
   return {

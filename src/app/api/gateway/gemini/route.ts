@@ -1,3 +1,5 @@
+import { topUpIfLow } from "@/lib/autoTopUp";
+import { claimKey, idempotencyKey, saveKey } from "@/lib/idempotency";
 import {
   callLiveGemini,
   extractGatewayAuth,
@@ -73,6 +75,23 @@ export async function POST(req: Request) {
   const appUrl = getAppUrl(req);
 
   // 1. Sub-5ms pre-flight balance check (HTTP 402 Payment Required before calling AI)
+  // Idempotency-Key: a key that was already used is refused, so a retried
+  // request is never billed (or sent to the model) twice.
+  const idemKey = idempotencyKey(req);
+  if (idemKey) {
+    const claim = claimKey(project.id, idemKey);
+    if (claim.state !== "new") {
+      return gatewayJson(
+        {
+          error: "idempotency_key_reused",
+          message: "This Idempotency-Key was already used. Send a new key for a new request.",
+        },
+        { status: 409, headers: { "Idempotent-Replayed": "true" } }
+      );
+    }
+    saveKey(project.id, idemKey, 200, { gateway: true });
+  }
+  await topUpIfLow(project, externalUserId);
   const check = preFlightCheck(project, externalUserId, appUrl);
   if (!check.allowed) {
     return gatewayJson(check.body, {
@@ -123,6 +142,7 @@ export async function POST(req: Request) {
       outputTokens: geminiResult.outputTokens,
       latencyMs: check.latencyMs,
       topupUrl: check.topupUrl,
+      idempotencyKey: idemKey,
     });
 
     const finalHeaders: Record<string, string> = {

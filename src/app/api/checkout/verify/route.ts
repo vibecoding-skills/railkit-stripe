@@ -1,18 +1,17 @@
 import { NextResponse } from "next/server";
 import { fulfillCheckoutSession } from "@/lib/fulfill";
-import { getStripe, isStripeConfigured } from "@/lib/stripe";
+import { getStripe, isStripeConfigured, stripeFor } from "@/lib/stripe";
+import { getProjectBySlug } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
-  if (!isStripeConfigured()) {
-    return NextResponse.json(
-      { error: "STRIPE_SECRET_KEY is not configured." },
-      { status: 400 }
-    );
-  }
-
   const { searchParams } = new URL(req.url);
+  // Sessions of websites with their own Stripe account live in that account.
+  const project = getProjectBySlug((searchParams.get("project") || "").trim());
+  if (!project && !isStripeConfigured()) {
+    return NextResponse.json({ error: "Stripe is not configured." }, { status: 400 });
+  }
   const sessionId = searchParams.get("session_id");
   if (!sessionId) {
     return NextResponse.json(
@@ -22,7 +21,7 @@ export async function GET(req: Request) {
   }
 
   try {
-    const stripe = getStripe();
+    const stripe = project ? stripeFor(project) : getStripe();
     const session = await stripe.checkout.sessions.retrieve(sessionId, {
       expand: ["payment_intent", "customer"],
     });

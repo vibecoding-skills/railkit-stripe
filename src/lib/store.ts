@@ -59,6 +59,7 @@ export function readStore(): RailKitStore {
         ? parsed.processedSessions
         : [],
       fxRates: parsed.fxRates,
+      idempotency: parsed.idempotency && typeof parsed.idempotency === "object" ? parsed.idempotency : {},
       updatedAt: parsed.updatedAt ?? new Date().toISOString(),
     };
   } catch {

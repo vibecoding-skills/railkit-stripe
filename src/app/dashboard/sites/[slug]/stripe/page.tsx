@@ -1,6 +1,7 @@
 import { ExternalLink } from "lucide-react";
 import { Badge, Card, CardHeader } from "@/components/ui/primitives";
 import { loadSite } from "@/lib/dashboardData";
+import { StripeKeyForm } from "@/components/dashboard/StripeKeyForm";
 import { getStripeAccountStatus, stripeDashboardUrl } from "@/lib/stripe";
 
 function Row({ label, id, href }: { label: string; id: string; href?: string }) {
@@ -23,14 +24,32 @@ export default async function StripePage({ params }: { params: Promise<{ slug: s
   const { slug } = await params;
   const { site } = await loadSite(slug);
   const s = site.project.stripe;
-  const account = await getStripeAccountStatus();
+  const conn = site.project.stripeConnection;
+  const platform = conn ? null : await getStripeAccountStatus();
+  const account = conn
+    ? {
+        connected: true,
+        displayName: conn.accountName,
+        accountId: conn.accountId,
+        livemode: conn.livemode,
+        defaultCurrency: conn.country ?? null,
+      }
+    : platform!;
   const live = account.livemode;
+  const hasCustomers = site.customerList.length > 0;
   return (
     <div className="space-y-6">
       <Card>
         <CardHeader
           title="Stripe account"
-          action={account.connected ? <Badge tone="green">Connected</Badge> : <Badge tone="red">Not connected</Badge>}
+          description={
+            conn
+              ? `Your own account (${conn.keyType} key ending ${conn.keyLast4}${conn.webhookEndpointId ? ", webhook registered" : ""}). Payments settle to you.`
+              : "RailKit's test account. Connect your own below so payments settle to you."
+          }
+          action={
+            conn ? <Badge tone="green">Your account</Badge> : account.connected ? <Badge tone="amber">RailKit test account</Badge> : <Badge tone="red">Not connected</Badge>
+          }
         />
         <div className="grid gap-4 px-5 py-4 text-[13px] sm:grid-cols-3">
           <div>
@@ -43,11 +62,27 @@ export default async function StripePage({ params }: { params: Promise<{ slug: s
             <div className="font-medium text-zinc-900">{live ? "Live" : "Test mode (sandbox)"}</div>
           </div>
           <div>
-            <div className="text-zinc-500">Default currency</div>
+            <div className="text-zinc-500">{conn ? "Country" : "Default currency"}</div>
             <div className="font-medium uppercase text-zinc-900">{account.defaultCurrency ?? "—"}</div>
           </div>
         </div>
       </Card>
+      {!conn && (
+        <Card>
+          <CardHeader
+            title="Use your own Stripe account"
+            description="Bring a secret or restricted key; RailKit sets everything up in your account."
+          />
+          <StripeKeyForm
+            slug={slug}
+            disabledReason={
+              hasCustomers
+                ? "This website already has customers in RailKit's test account, so it stays there. Add a new website and choose “My own Stripe account” to use yours."
+                : undefined
+            }
+          />
+        </Card>
+      )}
       <Card>
         <CardHeader title="Billing objects" description="Created in Stripe when this website was added." />
         <div className="divide-y divide-zinc-100">

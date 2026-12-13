@@ -1,7 +1,7 @@
 import crypto from "crypto";
 import type Stripe from "stripe";
 import { creditsToMinor, paymentToUsd, projectRates } from "@/lib/fx";
-import { getStripe } from "@/lib/stripe";
+import { stripeFor } from "@/lib/stripe";
 import {
   claimSession,
   getCustomerById,
@@ -52,7 +52,7 @@ export async function fulfillCheckoutSession(session: Stripe.Checkout.Session): 
   }
 
   try {
-    const stripe = getStripe();
+    const stripe = stripeFor(project);
     const currency = (session.currency || found.currency || "usd").toLowerCase();
     const amountPaid = (session.amount_total || 0) / 100;
     const rates = projectRates(project);
@@ -116,8 +116,34 @@ export async function fulfillCheckoutSession(session: Stripe.Checkout.Session): 
       // Metadata is informational.
     }
 
+    // Auto top-up opt-in: keep the card saved at checkout for off-session charges.
+    let autoTopUp: ProjectCustomer["autoTopUp"];
+    const below = Number(session.metadata?.railkit_auto_topup_below) || 0;
+    if (below > 0 && session.payment_intent) {
+      try {
+        const piId = typeof session.payment_intent === "string" ? session.payment_intent : session.payment_intent.id;
+        const pi = await stripe.paymentIntents.retrieve(piId);
+        const pm = typeof pi.payment_method === "string" ? pi.payment_method : pi.payment_method?.id;
+        if (pm && session.amount_total) {
+          autoTopUp = {
+            enabled: true,
+            packId: pack?.id ?? project.packs[0].id,
+            credits,
+            amountMinor: session.amount_total,
+            currency,
+            paymentMethodId: pm,
+            thresholdCredits: below,
+            count: 0,
+          };
+        }
+      } catch {
+        // Purchase still counts; auto top-up just isn't switched on.
+      }
+    }
+
     // Apply to the latest record so usage metered during the awaits isn't lost.
     const customer = updateCustomer(found.id, (c) => ({
+      ...(autoTopUp ? { autoTopUp } : {}),
       ...c,
       licenseKey,
       subscriptionId,

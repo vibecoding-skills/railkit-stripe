@@ -1,9 +1,11 @@
+/** Legacy region codes from the first widget; new code uses ISO country codes. */
 export type RegionCode = "US" | "EU" | "IN";
 
 /** Snapshot of USD exchange rates (units of each currency per 1 USD). */
 export interface FxRates {
   base: "USD";
-  rates: { EUR: number; GBP: number; INR: number };
+  /** Units per 1 USD, keyed by upper-case code. EUR, GBP and INR are always present. */
+  rates: { EUR: number; GBP: number; INR: number } & Record<string, number>;
   /** Reference date published by the source. */
   date: string;
   source: string;
@@ -36,7 +38,53 @@ export interface CreditPack {
   priceEur: number;
   priceGbp: number;
   priceInr: number;
+  /** Price in each currency, in major units, keyed by lower-case code. */
+  prices?: Record<string, number>;
   stripePriceId?: string;
+}
+
+/** A purchasing-power discount for buyers in a group of countries. */
+export interface RegionalPrice {
+  id: string;
+  name: string;
+  countries: string[];
+  percentOff: number;
+  couponId?: string;
+  promoCodeId?: string;
+  /** percentOff the coupon was created with (a new coupon is made when it changes). */
+  couponPercent?: number;
+}
+
+/** The website owner's own Stripe account, when they connected one. */
+export interface StripeConnection {
+  accountId: string;
+  accountName: string;
+  country: string | null;
+  livemode: boolean;
+  keyType: "secret" | "restricted";
+  keyLast4: string;
+  /** AES-GCM encrypted API key. Never sent to any client. */
+  keyEnc: string;
+  webhookEndpointId?: string;
+  /** AES-GCM encrypted webhook signing secret. */
+  webhookSecretEnc?: string;
+  connectedAt: string;
+}
+
+export interface AutoTopUp {
+  enabled: boolean;
+  packId: string;
+  credits: number;
+  /** Charged amount in Stripe minor units, as paid at checkout (discount included). */
+  amountMinor: number;
+  currency: string;
+  paymentMethodId: string;
+  thresholdCredits: number;
+  pendingSince?: string;
+  lastChargedAt?: string;
+  lastPaymentIntentId?: string;
+  count?: number;
+  lastError?: string;
 }
 
 export interface ProjectStripeResources {
@@ -111,6 +159,10 @@ export interface Project {
   fx?: FxRates;
   packs: CreditPack[];
   stripe: ProjectStripeResources;
+  /** Purchasing-power discounts by country group. Defaults apply when unset. */
+  regionalPricing?: RegionalPrice[];
+  /** Set when the owner connected their own Stripe account. */
+  stripeConnection?: StripeConnection;
 }
 
 export interface FinalizedInvoiceSummary {
@@ -133,8 +185,11 @@ export interface ProjectCustomer {
   externalUserId: string;
   email: string;
   name: string;
-  region: RegionCode;
-  currency: "usd" | "eur" | "inr";
+  /** Legacy region or ISO country code of the buyer. */
+  region: string;
+  country?: string;
+  currency: string;
+  autoTopUp?: AutoTopUp;
   stripeCustomerId: string;
   testClockId?: string;
   subscriptionId?: string;
@@ -176,6 +231,8 @@ export interface RailKitStore {
   customers: ProjectCustomer[];
   usageLogs: UsageLog[];
   processedSessions: string[];
+  /** Idempotency-Key results for the metering API, keyed "<projectId>:<key>". */
+  idempotency?: Record<string, { at: string; status: number; body?: unknown; pending?: boolean }>;
   /** Last successful exchange-rate snapshot (fallback if the feed is down). */
   fxRates?: FxRates;
   updatedAt: string;

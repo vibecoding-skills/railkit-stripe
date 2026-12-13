@@ -22,8 +22,11 @@ your app ──► RailKit gateway / meter API ──► Gemini or OpenAI (your 
 ```
 
 * **Pricing is yours.** You set the cost per 1M input/output tokens for each model (pre-filled from list prices), what a credit is worth, the three pack prices and the target margin. A model you haven't priced is refused before any provider call, so nothing goes unbilled.
-* **Live exchange rates.** EUR, GBP and INR prices are converted from USD at the European Central Bank's daily reference rate. On the dashboard's **Pricing** tab, **Update to today's rates** creates new Stripe prices at today's rate and archives the old ones; existing subscriptions keep working.
-* **Purchasing-power pricing.** Buyers in India get a configurable discount through a Stripe promotion code.
+* **Built for buyers outside India.** Every pack is priced in 11 currencies (USD, EUR, GBP, JPY, AUD, CAD, SGD, CHF, BRL, MXN, INR) as Stripe `currency_options`, converted at the European Central Bank's daily rate. The widget and checkout page detect the buyer's country and show their currency, with a **Buying from** picker. **Update to today's rates** on the Pricing tab re-creates the Stripe prices at today's rate and archives the old ones.
+* **Regional pricing.** Purchasing-power discounts for India, South Asia, Southeast Asia, Latin America, Africa, and Eastern Europe & Central Asia. Each is editable by the owner and applied at checkout with its own Stripe promotion code. Buyers in India always pay in INR, as RBI rules require.
+* **Auto top-up.** At checkout a buyer can opt in to have their card saved. When their balance drops below 10% of the pack, RailKit charges the card off-session for the same pack and adds the credits, before the next request would fail. INR is excluded because Indian cards need an RBI e-mandate for saved-card charges.
+* **Your own Stripe account.** Paste a secret or restricted key when adding a website, or later on the Stripe tab. The key is checked against Stripe and stored AES-256-GCM encrypted. RailKit then creates the meter, prices and coupon in your account and registers a webhook there, so payments settle to you. Without a key, websites run on RailKit's test account.
+* **Safe retries.** Send an `Idempotency-Key` header to `/api/v1/meter`: a repeated key replays the first response, and the key becomes the Stripe meter event identifier, so nothing is counted twice.
 
 ## Stripe features used
 
@@ -31,15 +34,17 @@ your app ──► RailKit gateway / meter API ──► Gemini or OpenAI (your 
 | --- | --- |
 | Billing Meters + meter events | Every metered request is a meter event (idempotent per request) |
 | Products, Prices with `currency_options` | One price per pack in four currencies; metered price at a fractional cent per credit |
-| Checkout | Pack purchases in the buyer's currency |
+| Checkout | Pack purchases in the buyer's currency, with export-compliant billing address collection |
+| PaymentIntents (off-session) + saved cards | Auto top-up when a buyer's balance runs low |
 | Credit Grants | Paid credits applied to metered usage, worth exactly the pack's value |
 | Subscriptions (flexible billing mode) | Metered subscription so usage beyond credits is invoiced |
 | Invoices: `createPreview`, finalize | Upcoming-invoice preview and month-end invoices |
 | Test Clocks | Advance a customer a billing period in the dashboard |
 | Customer Portal | Users manage payment methods and invoices |
-| Coupons + Promotion Codes | Purchasing-power discount by region |
+| Coupons + Promotion Codes | Purchasing-power discount per region, created on first use |
 | Billing Alerts | Usage threshold alert per website |
-| Webhooks (signed) | `checkout.session.completed` fulfilment and refund revocation |
+| Webhooks (signed) | `checkout.session.completed` fulfilment and refund revocation; registered automatically in owners' own accounts |
+| Idempotency | Meter event identifiers from the caller's `Idempotency-Key`; idempotent off-session charges |
 
 ## Integrate
 
@@ -72,6 +77,9 @@ npm run dev
 | `STRIPE_WEBHOOK_SECRET` | Signing secret for `/api/webhooks/stripe`; unsigned events are rejected |
 | `GEMINI_API_KEY`, `OPENAI_API_KEY` | Model keys for the gateways and PixelMint |
 | `RAILKIT_ADMIN_TOKEN` | Operator access (`/?admin=<token>`) and session signing |
+| `RAILKIT_ENCRYPTION_KEY` | Encrypts owners' Stripe keys and webhook secrets at rest |
 | `DATA_DIR` | Where the JSON store lives (a Cloud Storage mount on Cloud Run) |
+
+**Not included:** Stripe Tax isn't available to India-based Stripe accounts, so tax isn't calculated at checkout.
 
 Deployed on Google Cloud Run (`asia-south1`); see the [Dockerfile](./Dockerfile). More background is in [PROPOSAL.md](./PROPOSAL.md) and [ARCHITECTURE_AND_ANALYSIS.md](./ARCHITECTURE_AND_ANALYSIS.md).

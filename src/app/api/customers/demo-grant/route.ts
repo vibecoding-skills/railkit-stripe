@@ -1,7 +1,7 @@
 import crypto from "crypto";
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/adminAuth";
-import { getStripe, isStripeConfigured } from "@/lib/stripe";
+import { stripeFor, isStripeConfigured } from "@/lib/stripe";
 import {
   findProjectCustomer,
   getProjectById,
@@ -72,7 +72,7 @@ export async function POST(req: Request) {
         !customer.stripeCustomerId.startsWith("cus_local_")
       ) {
         try {
-          const stripe = getStripe();
+          const stripe = stripeFor(project);
           const grants = await stripe.billing.creditGrants.list({
             customer: customer.stripeCustomerId,
             limit: 100,
@@ -128,7 +128,7 @@ export async function POST(req: Request) {
 
       if (isStripeConfigured()) {
         try {
-          const stripe = getStripe();
+          const stripe = stripeFor(project);
 
           // 1. Real Stripe Test Clock
           const testClock = await stripe.testHelpers.testClocks.create({
@@ -231,7 +231,7 @@ export async function POST(req: Request) {
       !customer.stripeCustomerId.startsWith("cus_local_")
     ) {
       try {
-        const stripe = getStripe();
+        const stripe = stripeFor(project);
         const grantMinorValue = creditsToMinor(
           creditsToAdd,
           project.creditPriceUsd,

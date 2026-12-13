@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { authorizeCustomer } from "@/lib/auth";
-import { getStripe, isStripeConfigured } from "@/lib/stripe";
+import { isStripeConfigured, stripeFor } from "@/lib/stripe";
+import { getProjectById } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
 
@@ -17,7 +18,7 @@ export async function GET(req: Request) {
   if ("error" in auth) return auth.error;
   const customer = auth.customer;
 
-  const stripe = getStripe();
+  const stripe = stripeFor(getProjectById(customer.projectId));
 
   let invoicePreview: {
     currency: string;

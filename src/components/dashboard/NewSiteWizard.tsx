@@ -47,6 +47,8 @@ export function NewSiteWizard() {
   const [packUsd, setPackUsd] = useState(SUGGESTED_PACK_PRICES_USD.map(String));
   const [fx, setFx] = useState<FxRates | null>(null);
   const [fxError, setFxError] = useState<string | null>(null);
+  const [ownStripe, setOwnStripe] = useState(false);
+  const [stripeKey, setStripeKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -135,6 +137,7 @@ export function NewSiteWizard() {
           creditPriceUsd,
           packPricesUsd: packNums,
           modelPrices: Object.fromEntries(models.map((id) => [id, prices[id]])),
+          ...(ownStripe && stripeKey.trim() ? { stripeKey: stripeKey.trim() } : {}),
         }),
       });
       const data = (await res.json()) as { project?: { slug: string }; error?: string };
@@ -409,8 +412,8 @@ export function NewSiteWizard() {
             </div>
             {fx && (
               <p className="mt-2 text-xs text-zinc-500">
-                EUR, GBP and INR prices use {fx.source} from {fx.date} (1 USD = €{fx.rates.EUR.toFixed(4)} = ₹
-                {fx.rates.INR.toFixed(2)}).
+                Packs are priced in 11 currencies (USD, EUR, GBP, JPY, AUD, CAD, SGD, CHF, BRL, MXN, INR) at {fx.source}{" "}
+                from {fx.date} (1 USD = €{fx.rates.EUR.toFixed(4)} = ¥{(fx.rates.JPY ?? 0).toFixed(1)} = ₹{fx.rates.INR.toFixed(2)}).
               </p>
             )}
             <div className="mt-5 grid gap-2 sm:grid-cols-2">
@@ -427,12 +430,51 @@ export function NewSiteWizard() {
               })}
             </div>
           </Card>
+          <Card className="p-5">
+            <div className="text-sm font-semibold text-zinc-900">Stripe account</div>
+            <p className="mt-1 text-[13px] text-zinc-500">
+              Where this website&apos;s meter, prices and payments live.
+            </p>
+            <div className="mt-3 grid gap-2 sm:grid-cols-2">
+              <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-zinc-200 p-3 text-[13px] has-[input:checked]:border-indigo-600 has-[input:checked]:bg-indigo-50/40">
+                <input type="radio" name="stripe-acct" checked={!ownStripe} onChange={() => setOwnStripe(false)} className="mt-0.5 accent-indigo-600" />
+                <span>
+                  <span className="block font-medium text-zinc-900">RailKit test account</span>
+                  <span className="text-zinc-500">Try it with Stripe test cards. Switch to yours later.</span>
+                </span>
+              </label>
+              <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-zinc-200 p-3 text-[13px] has-[input:checked]:border-indigo-600 has-[input:checked]:bg-indigo-50/40">
+                <input type="radio" name="stripe-acct" checked={ownStripe} onChange={() => setOwnStripe(true)} className="mt-0.5 accent-indigo-600" />
+                <span>
+                  <span className="block font-medium text-zinc-900">My own Stripe account</span>
+                  <span className="text-zinc-500">Payments settle to you. Key is stored encrypted.</span>
+                </span>
+              </label>
+            </div>
+            {ownStripe && (
+              <div className="mt-3">
+                <Label htmlFor="stripe-key">Stripe secret or restricted key</Label>
+                <Input
+                  id="stripe-key"
+                  type="password"
+                  autoComplete="off"
+                  placeholder="sk_test_… or rk_test_…"
+                  value={stripeKey}
+                  onChange={(e) => setStripeKey(e.target.value)}
+                />
+                <p className="mt-1.5 text-xs text-zinc-500">
+                  A restricted key needs write access to Billing, Checkout Sessions, Customers, Products, Prices, Coupons,
+                  Promotion codes, PaymentIntents and Webhook endpoints.
+                </p>
+              </div>
+            )}
+          </Card>
           {error && <Alert>{error}</Alert>}
           <div className="flex items-center justify-between">
             <Button variant="ghost" onClick={() => setStep(1)} disabled={busy}>
               <ArrowLeft className="h-4 w-4" aria-hidden="true" /> Back
             </Button>
-            <Button onClick={create} disabled={busy || !fx} size="lg">
+            <Button onClick={create} disabled={busy || !fx || (ownStripe && !stripeKey.trim())} size="lg">
               {busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
               {busy ? "Setting up Stripe…" : "Create website"}
             </Button>

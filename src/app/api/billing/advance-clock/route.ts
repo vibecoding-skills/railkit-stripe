@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { authorizeCustomer } from "@/lib/auth";
-import { getStripe, isStripeConfigured, stripeDashboardUrl } from "@/lib/stripe";
-import { upsertCustomer } from "@/lib/store";
+import { isStripeConfigured, stripeDashboardUrl, stripeFor } from "@/lib/stripe";
+import { upsertCustomer, getProjectById } from "@/lib/store";
 
 export const maxDuration = 60;
 
@@ -26,7 +26,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const stripe = getStripe();
+    const stripe = stripeFor(getProjectById(customer.projectId));
     const days = Math.max(1, Math.min(60, Number(body.days) || 30));
     const currentClock = await stripe.testHelpers.testClocks.retrieve(
       customer.testClockId

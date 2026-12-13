@@ -1,6 +1,8 @@
 import { PricingForm } from "@/components/dashboard/PricingForm";
 import { Card, CardHeader } from "@/components/ui/primitives";
 import { RepriceButton } from "@/components/dashboard/RepriceButton";
+import { RegionalPricingForm } from "@/components/dashboard/RegionalPricingForm";
+import { packAmount, projectCurrencies, projectRegions } from "@/lib/pricing";
 import { loadSite } from "@/lib/dashboardData";
 import { getUsdRates, projectRates } from "@/lib/fx";
 import { fxDriftPercent } from "@/lib/reprice";
@@ -16,7 +18,15 @@ export default async function PricingPage({ params }: { params: Promise<{ slug: 
   } catch {
     drift = null;
   }
-  const inr = (n: number) => Math.round(n * (1 - p.geoPppDiscountPercent / 100));
+  const currencies = projectCurrencies(p);
+  const fmt = (n: number | null, c: string) => {
+    if (n == null) return "—";
+    try {
+      return new Intl.NumberFormat(c === "inr" ? "en-IN" : "en-US", { style: "currency", currency: c.toUpperCase() }).format(n);
+    } catch {
+      return `${n} ${c.toUpperCase()}`;
+    }
+  };
   return (
     <div className="space-y-6">
       <PricingForm
@@ -32,19 +42,21 @@ export default async function PricingPage({ params }: { params: Promise<{ slug: 
       <Card>
         <CardHeader
           title="Credit packs"
-          description={`What users pay. Prices live in Stripe; India gets ${p.geoPppDiscountPercent}% off automatically.${
+          description={`List prices in every currency buyers can pay in. Prices live in Stripe.${
             p.fx ? ` Converted at ${p.fx.source} from ${p.fx.date}.` : ""
           }`}
         />
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[560px] text-left text-[13px]">
+          <table className="w-full min-w-[640px] text-left text-[13px]">
             <thead className="border-b border-zinc-200 text-zinc-500">
               <tr>
                 <th className="px-5 py-2.5 font-medium">Pack</th>
                 <th className="px-3 py-2.5 text-right font-medium">{p.creditUnitName}</th>
-                <th className="px-3 py-2.5 text-right font-medium">USD</th>
-                <th className="px-3 py-2.5 text-right font-medium">EUR</th>
-                <th className="px-5 py-2.5 text-right font-medium">INR (after discount)</th>
+                {currencies.map((c) => (
+                  <th key={c} className="px-3 py-2.5 text-right font-medium uppercase">
+                    {c}
+                  </th>
+                ))}
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-100 tabular-nums">
@@ -52,20 +64,36 @@ export default async function PricingPage({ params }: { params: Promise<{ slug: 
                 <tr key={k.id}>
                   <td className="px-5 py-2.5 font-medium text-zinc-900">{k.name}</td>
                   <td className="px-3 py-2.5 text-right">{k.credits.toLocaleString()}</td>
-                  <td className="px-3 py-2.5 text-right">${k.priceUsd}</td>
-                  <td className="px-3 py-2.5 text-right">€{k.priceEur.toFixed(2)}</td>
-                  <td className="px-5 py-2.5 text-right">₹{inr(k.priceInr).toLocaleString("en-IN")}</td>
+                  {currencies.map((c) => (
+                    <td key={c} className="px-3 py-2.5 text-right">
+                      {fmt(packAmount(k, c), c)}
+                    </td>
+                  ))}
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
+        {currencies.length < 11 && (
+          <p className="border-t border-zinc-100 px-5 py-3 text-xs text-amber-700">
+            This website was priced before RailKit added JPY, AUD, CAD, SGD, CHF, BRL and MXN. Update to today&apos;s
+            rates to add them.
+          </p>
+        )}
         <RepriceButton
           slug={slug}
           pricedAt={p.fx?.date ?? null}
           liveDate={live?.date ?? null}
           driftPercent={drift}
+          missingCurrencies={currencies.length < 11}
         />
+      </Card>
+      <Card>
+        <CardHeader
+          title="Regional pricing"
+          description="Purchasing-power discounts, applied automatically at checkout with a Stripe promotion code for buyers in these countries."
+        />
+        <RegionalPricingForm slug={slug} regions={projectRegions(p).map(({ id, name, countries, percentOff }) => ({ id, name, countries, percentOff }))} />
       </Card>
     </div>
   );

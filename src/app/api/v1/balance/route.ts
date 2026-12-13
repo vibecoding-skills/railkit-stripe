@@ -6,6 +6,7 @@ import {
   getProjectBySlug,
 } from "@/lib/store";
 import { getRemainingCredits } from "@/lib/credits";
+import { quote } from "@/lib/pricing";
 import { pingFromBrowser, pingFromServer } from "@/lib/installPing";
 
 export const dynamic = "force-dynamic";
@@ -64,8 +65,15 @@ export async function GET(req: Request) {
       creditUnitName: project.creditUnitName,
       creditPriceUsd: project.creditPriceUsd,
       geoPppDiscountPercent: project.geoPppDiscountPercent,
-      packs: project.packs,
+      packs: project.packs.map(({ stripePriceId, ...pack }) => {
+        void stripePriceId;
+        return pack;
+      }),
     },
+    pricing: quote(project, searchParams.get("country"), searchParams.get("currency")),
+    autoTopUp: customer?.autoTopUp?.enabled
+      ? { thresholdCredits: customer.autoTopUp.thresholdCredits, credits: customer.autoTopUp.credits }
+      : null,
     userId: customer?.externalUserId ?? (userId || null),
     email: customer?.email ?? null,
     status: customer?.status ?? "unregistered",

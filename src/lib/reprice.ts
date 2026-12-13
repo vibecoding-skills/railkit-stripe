@@ -1,6 +1,7 @@
 import { buildCreditPacks } from "@/lib/models";
+import { createMeteredPrice, createPackPrice } from "@/lib/provision";
 import { getUsdRates, projectRates } from "@/lib/fx";
-import { getStripe } from "@/lib/stripe";
+import { stripeFor } from "@/lib/stripe";
 import { updateProjectBySlug } from "@/lib/store";
 import type { CreditPack, FxRates, Project } from "@/lib/types";
 
@@ -25,7 +26,7 @@ export function fxDriftPercent(prev: FxRates["rates"], next: FxRates["rates"]): 
  */
 export async function repriceProject(project: Project): Promise<RepriceResult> {
   const fx = await getUsdRates();
-  const stripe = getStripe();
+  const stripe = stripeFor(project);
   const previous = { date: project.fx?.date ?? null, rates: projectRates(project) };
 
   const rebuilt = buildCreditPacks(
@@ -35,55 +36,32 @@ export async function repriceProject(project: Project): Promise<RepriceResult> {
     project.geoPppDiscountPercent
   );
 
+  const base = {
+    productId: project.stripe.productId,
+    slug: project.slug,
+    name: project.name,
+    creditUnitName: project.creditUnitName,
+    fxDate: fx.date,
+  };
   const packs: CreditPack[] = [];
   for (let i = 0; i < project.packs.length; i++) {
     const old = project.packs[i];
     const next = rebuilt[i];
-    const price = await stripe.prices.create({
-      product: project.stripe.productId,
-      currency: "usd",
-      unit_amount: Math.round(old.priceUsd * 100),
-      nickname: `${project.name} ${old.name} (${old.credits.toLocaleString()} ${project.creditUnitName})`,
-      currency_options: {
-        eur: { unit_amount: Math.round(next.priceEur * 100) },
-        gbp: { unit_amount: Math.round(next.priceGbp * 100) },
-        inr: { unit_amount: Math.round(next.priceInr * 100) },
-      },
-      metadata: {
-        railkit_project_slug: project.slug,
-        pack_id: old.id,
-        credits: String(old.credits),
-        fx_date: fx.date,
-      },
-    });
-    packs.push({
+    const updated: CreditPack = {
       ...old,
       priceEur: next.priceEur,
       priceGbp: next.priceGbp,
       priceInr: next.priceInr,
-      stripePriceId: price.id,
-    });
+      prices: next.prices,
+    };
+    packs.push({ ...updated, stripePriceId: await createPackPrice(stripe, base, updated) });
   }
 
-  const cents = (usd: number) => (usd * 100).toFixed(8);
-  const c = project.creditPriceUsd;
-  const metered = await stripe.prices.create({
-    product: project.stripe.productId,
-    currency: "usd",
-    unit_amount_decimal: cents(c),
-    recurring: { interval: "month", usage_type: "metered", meter: project.stripe.meterId },
-    nickname: `${project.name} metered ${project.creditUnitName}`,
-    currency_options: {
-      eur: { unit_amount_decimal: cents(c * fx.rates.EUR) },
-      gbp: { unit_amount_decimal: cents(c * fx.rates.GBP) },
-      inr: { unit_amount_decimal: cents(c * fx.rates.INR) },
-    },
-    metadata: {
-      railkit_project_slug: project.slug,
-      price_role: "metered_overage",
-      fx_date: fx.date,
-    },
-  });
+  const meteredId = await createMeteredPrice(
+    stripe,
+    { ...base, meterId: project.stripe.meterId, creditPriceUsd: project.creditPriceUsd },
+    fx
+  );
 
   const oldIds = [
     ...project.packs.map((p) => p.stripePriceId).filter((id): id is string => !!id),
@@ -94,7 +72,7 @@ export async function repriceProject(project: Project): Promise<RepriceResult> {
     ...p,
     fx,
     packs,
-    stripe: { ...p.stripe, meteredPriceId: metered.id },
+    stripe: { ...p.stripe, meteredPriceId: meteredId },
   }));
   if (!updated) throw new Error("Website no longer exists.");
 

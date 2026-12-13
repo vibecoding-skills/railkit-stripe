@@ -14,7 +14,9 @@ import {
   RotateCw,
   X,
 } from "lucide-react";
-import type { PublicProject as Project, ProjectCustomer, RegionCode } from "@/lib/types";
+import type { PublicProject as Project, ProjectCustomer } from "@/lib/types";
+import type { PriceQuote } from "@/lib/pricing";
+import { COUNTRY_CHOICES, guessCountry } from "@/lib/guessCountry";
 
 type CreditPack = Project["packs"][number];
 import { getRemainingCredits } from "@/lib/credits";
@@ -58,22 +60,12 @@ interface Receipt {
 }
 
 type Phase = "purchase" | "verifying" | "verify-error" | "success";
-type CurrencyCode = "USD" | "EUR" | "INR";
+type CurrencyCode = string;
 
 const VERIFY_INTERVAL_MS = 2000;
 const VERIFY_MAX_ATTEMPTS = 10;
 
-const REGIONS: Array<{ code: RegionCode; currency: CurrencyCode; label: string }> = [
-  { code: "US", currency: "USD", label: "USD" },
-  { code: "EU", currency: "EUR", label: "EUR" },
-  { code: "IN", currency: "INR", label: "INR" },
-];
-
-const LOCALE_BY_CURRENCY: Record<CurrencyCode, string> = {
-  USD: "en-US",
-  EUR: "en-US",
-  INR: "en-IN",
-};
+const LOCALE_BY_CURRENCY: Record<string, string> = { INR: "en-IN" };
 
 const numberFormat = new Intl.NumberFormat("en-US");
 
@@ -83,7 +75,7 @@ function formatCredits(value: number): string {
 
 function formatMoney(amount: number, currency: string): string {
   const code = currency.toUpperCase();
-  const locale = LOCALE_BY_CURRENCY[code as CurrencyCode] ?? "en-US";
+  const locale = LOCALE_BY_CURRENCY[code] ?? "en-US";
   const digits = Number.isInteger(amount) ? 0 : 2;
   try {
     return new Intl.NumberFormat(locale, {
@@ -97,26 +89,24 @@ function formatMoney(amount: number, currency: string): string {
   }
 }
 
+/** Price of a pack for the current quote (falls back to USD list price while loading). */
 function packPrice(
   pack: CreditPack,
-  region: RegionCode,
-  discountPercent: number
+  q: PriceQuote | null
 ): { amount: number; currency: CurrencyCode; original?: number } {
-  if (region === "EU") return { amount: pack.priceEur, currency: "EUR" };
-  if (region === "IN") {
-    const amount = Math.round(pack.priceInr * (1 - discountPercent / 100));
-    return {
-      amount,
-      currency: "INR",
-      original: discountPercent > 0 ? pack.priceInr : undefined,
-    };
-  }
-  return { amount: pack.priceUsd, currency: "USD" };
+  const p = q?.packs.find((x) => x.id === pack.id);
+  if (!p) return { amount: pack.priceUsd, currency: "USD" };
+  return {
+    amount: p.finalAmount,
+    currency: p.currency.toUpperCase(),
+    original: p.finalAmount < p.amount ? p.amount : undefined,
+  };
 }
 
-function regionForCurrency(currency: string): RegionCode {
+function listPriceIn(pack: CreditPack, currency: string): { amount: number; currency: string } {
   const c = currency.toLowerCase();
-  return c === "eur" ? "EU" : c === "inr" ? "IN" : "US";
+  const amount = pack.prices?.[c];
+  return amount != null ? { amount, currency: c.toUpperCase() } : { amount: pack.priceUsd, currency: "USD" };
 }
 
 function buildReceipt(project: Project, data: VerifyResponse, customer: ProjectCustomer): Receipt {
@@ -129,11 +119,7 @@ function buildReceipt(project: Project, data: VerifyResponse, customer: ProjectC
     // the pack's list price in the buyer's currency instead.
     const pack = project.packs.find((p) => p.name === packName);
     if (pack) {
-      const price = packPrice(
-        pack,
-        regionForCurrency(customer.currency),
-        project.geoPppDiscountPercent
-      );
+      const price = listPriceIn(pack, customer.currency);
       amountLabel = formatMoney(price.amount, price.currency);
     }
   }
@@ -191,7 +177,31 @@ export default function HostedPortal({
   const emailHintId = useId();
 
   const [phase, setPhase] = useState<Phase>(initialSessionId ? "verifying" : "purchase");
-  const [region, setRegion] = useState<RegionCode>("US");
+  const [country, setCountry] = useState<string>("");
+  const [currency, setCurrency] = useState<string>("");
+  const [priceQuote, setPriceQuote] = useState<PriceQuote | null>(null);
+  const [autoTopUp, setAutoTopUp] = useState(false);
+  useEffect(() => {
+    setCountry((c) => c || guessCountry());
+  }, []);
+  useEffect(() => {
+    if (!country) return;
+    let alive = true;
+    fetch(
+      `/api/v1/prices?projectSlug=${encodeURIComponent(project.slug)}&country=${encodeURIComponent(country)}${
+        currency ? `&currency=${encodeURIComponent(currency)}` : ""
+      }`,
+      { cache: "no-store" }
+    )
+      .then((r) => (r.ok ? r.json() : null))
+      .then((q: PriceQuote | null) => {
+        if (alive && q) setPriceQuote(q);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [project.slug, country, currency]);
   const [selectedPackId, setSelectedPackId] = useState<string>(
     project.packs[1]?.id ?? project.packs[0]?.id ?? ""
   );
@@ -211,7 +221,7 @@ export default function HostedPortal({
   const creditUnit = project.creditUnitName || "credits";
   const selectedPack = project.packs.find((p) => p.id === selectedPackId) ?? project.packs[0];
   const selectedPrice = selectedPack
-    ? packPrice(selectedPack, region, project.geoPppDiscountPercent)
+    ? packPrice(selectedPack, priceQuote)
     : null;
   const emailRequired = !userId;
 
@@ -247,7 +257,7 @@ export default function HostedPortal({
       for (let attempt = 0; attempt < VERIFY_MAX_ATTEMPTS; attempt++) {
         try {
           const res = await fetch(
-            `/api/checkout/verify?session_id=${encodeURIComponent(initialSessionId)}`,
+            `/api/checkout/verify?session_id=${encodeURIComponent(initialSessionId)}&project=${encodeURIComponent(project.slug)}`,
             { cache: "no-store" }
           );
           const data = (await res.json().catch(() => ({}))) as VerifyResponse;
@@ -326,7 +336,10 @@ export default function HostedPortal({
         body: JSON.stringify({
           projectSlug: project.slug,
           packId: selectedPack.id,
-          region,
+          country,
+          currency: priceQuote?.currency,
+          autoTopUpBelow:
+            autoTopUp && priceQuote?.autoTopUpAvailable ? Math.max(1, Math.round(selectedPack.credits * 0.1)) : undefined,
           userId: userId || trimmedEmail,
           email: trimmedEmail || undefined,
           returnUrl: returnUrl || undefined,
@@ -355,7 +368,6 @@ export default function HostedPortal({
     }
   }
 
-  const discount = project.geoPppDiscountPercent;
 
   return (
     <div className="min-h-screen bg-slate-50 font-sans text-slate-900 antialiased">
@@ -527,45 +539,63 @@ export default function HostedPortal({
                 </div>
               )}
 
-              {/* Currency */}
-              <fieldset className="mt-6">
-                <legend className="text-sm font-medium text-slate-900">Currency</legend>
-                <div className="mt-2 grid grid-cols-3 gap-1 rounded-lg bg-slate-100 p-1">
-                  {REGIONS.map((opt) => (
-                    <label
-                      key={opt.code}
-                      className="relative flex cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 py-2 text-sm font-medium text-slate-600 transition hover:text-slate-900 has-[input:checked]:bg-white has-[input:checked]:text-slate-900 has-[input:checked]:shadow-sm has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-indigo-600"
-                    >
-                      <input
-                        type="radio"
-                        name="currency"
-                        value={opt.code}
-                        checked={region === opt.code}
-                        onChange={() => setRegion(opt.code)}
-                        className="sr-only"
-                      />
-                      {opt.label}
-                      {opt.code === "IN" && discount > 0 && (
-                        <span className="rounded bg-emerald-100 px-1 py-px text-[11px] font-semibold text-emerald-700">
-                          −{discount}%
-                        </span>
-                      )}
-                    </label>
+              {/* Country */}
+              <div className="mt-6 flex items-center justify-between gap-3">
+                <label htmlFor="rk-country" className="text-sm font-medium text-slate-900">
+                  Buying from
+                </label>
+                <select
+                  id="rk-country"
+                  value={country}
+                  onChange={(e) => {
+                    setCountry(e.target.value);
+                    setCurrency("");
+                  }}
+                  className="max-w-[60%] rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900"
+                >
+                  {!COUNTRY_CHOICES.some(([c]) => c === country) && country && <option value={country}>{country}</option>}
+                  {COUNTRY_CHOICES.map(([code, label]) => (
+                    <option key={code} value={code}>
+                      {label}
+                    </option>
                   ))}
+                </select>
+              </div>
+
+              {/* Currency */}
+              <div className="mt-4 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-slate-900">Currency</p>
+                  {priceQuote?.region ? (
+                    <p className="mt-0.5 text-xs text-emerald-700">
+                      Regional pricing for {priceQuote.region.name}: {priceQuote.region.percentOff}% off, applied automatically.
+                    </p>
+                  ) : (
+                    <p className="mt-0.5 text-xs text-slate-500">Prices shown in your local currency.</p>
+                  )}
                 </div>
-                {region === "IN" && discount > 0 && (
-                  <p className="mt-2 text-xs text-emerald-700">
-                    Regional pricing for India: {discount}% off, applied automatically.
-                  </p>
-                )}
-              </fieldset>
+                <select
+                  aria-label="Currency"
+                  value={priceQuote?.currency ?? ""}
+                  onChange={(e) => setCurrency(e.target.value)}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm font-medium text-slate-900"
+                >
+                  {(priceQuote?.currencies ?? ["usd"])
+                    .filter((c) => priceQuote?.country !== "IN" || c === "inr")
+                    .map((c) => (
+                      <option key={c} value={c}>
+                        {c.toUpperCase()}
+                      </option>
+                    ))}
+                </select>
+              </div>
 
               {/* Packs */}
               <fieldset className="mt-6">
                 <legend className="text-sm font-medium text-slate-900">Choose a pack</legend>
                 <div className="mt-2 space-y-2">
                   {project.packs.map((pack, idx) => {
-                    const price = packPrice(pack, region, discount);
+                    const price = packPrice(pack, priceQuote);
                     const popular = idx === 1 && project.packs.length > 2;
                     return (
                       <label
@@ -636,6 +666,26 @@ export default function HostedPortal({
                   </p>
                 </div>
               )}
+
+              {priceQuote?.autoTopUpAvailable ? (
+                <label className="mt-5 flex cursor-pointer items-start gap-2.5 text-sm text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={autoTopUp}
+                    onChange={(e) => setAutoTopUp(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 accent-indigo-600"
+                  />
+                  <span>
+                    <span className="font-medium text-slate-900">Auto top-up.</span> Save my card and buy this pack again
+                    when my balance drops below {selectedPack ? formatCredits(Math.max(1, Math.round(selectedPack.credits * 0.1))) : "10%"}{" "}
+                    {creditUnit}. Turn off any time.
+                  </span>
+                </label>
+              ) : priceQuote?.currency === "inr" ? (
+                <p className="mt-5 text-xs text-slate-500">
+                  Auto top-up isn&apos;t offered for INR payments: Indian cards need an RBI e-mandate for saved-card charges.
+                </p>
+              ) : null}
 
               {checkoutError && (
                 <div className="mt-5 flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800" role="alert">

@@ -1,19 +1,21 @@
 import crypto from "crypto";
 import { corsJson, corsOptions, extractApiKey } from "@/lib/cors";
 import { projectModelPrice, UnknownModelError, valueTokens } from "@/lib/models";
-import { getAppUrl, getStripe, isStripeConfigured } from "@/lib/stripe";
+import { canBill, getAppUrl, stripeFor } from "@/lib/stripe";
 import {
   appendUsageLog,
   atomicDeductCustomerCredits,
   getProjectByApiKey,
 } from "@/lib/store";
 import { pingFromServer } from "@/lib/installPing";
+import { topUpIfLow, type TopUpResult } from "@/lib/autoTopUp";
+import { claimKey, idempotencyKey, meterIdentifier, releaseKey, saveKey } from "@/lib/idempotency";
 
 export async function OPTIONS() {
   return corsOptions();
 }
 
-export async function POST(req: Request) {
+async function handleMeter(req: Request, idemKey: string | null) {
   const apiKey = extractApiKey(req);
   if (!apiKey) {
     return corsJson(
@@ -87,13 +89,20 @@ export async function POST(req: Request) {
     }`;
 
     // 2. Atomically check & deduct end-user's credit balance
-    const attempt = atomicDeductCustomerCredits(
+    const deduct = () => atomicDeductCustomerCredits(
       project.id,
       userId,
       valuation.creditsRequired,
       valuation.providerCostUsd,
       valuation.billedUsd
     );
+    let attempt = deduct();
+    let topUp: TopUpResult | null = null;
+    if (!attempt.allowed && attempt.reason !== "CUSTOMER_REVOKED") {
+      // Saved-card top-up, then one retry, before refusing the request.
+      topUp = await topUpIfLow(project, userId);
+      if (topUp?.charged) attempt = deduct();
+    }
 
     if (!attempt.allowed) {
       appendUsageLog({
@@ -138,10 +147,10 @@ export async function POST(req: Request) {
     let stripeMeterEventId: string | undefined;
     let stripeNote: string | undefined;
 
-    if (isStripeConfigured() && attempt.customer?.stripeCustomerId) {
+    if (canBill(project) && attempt.customer?.stripeCustomerId) {
       try {
-        const stripe = getStripe();
-        const identifier = crypto.randomUUID();
+        const stripe = stripeFor(project);
+        const identifier = meterIdentifier(project.id, idemKey);
         const meterEvent = await stripe.billing.meterEvents.create({
           event_name: project.stripe.meterEventName,
           identifier,
@@ -194,10 +203,52 @@ export async function POST(req: Request) {
       stripeNote,
       latencyMs: attempt.latencyMs,
       topupUrl,
+      autoTopUp: topUp ?? (await topUpIfLow(project, userId)),
     });
   } catch (err) {
     const message =
       err instanceof Error ? err.message : "Failed to meter token usage";
     return corsJson({ error: message }, { status: 500 });
+  }
+}
+
+/**
+ * POST /api/v1/meter. Send an Idempotency-Key header to make retries safe:
+ * a repeated key returns the first response instead of charging again.
+ */
+export async function POST(req: Request) {
+  const raw = await req.text();
+  let parsed: { idempotencyKey?: unknown } = {};
+  try {
+    parsed = JSON.parse(raw || "{}");
+  } catch {
+    // handleMeter reports the bad body.
+  }
+  const key = idempotencyKey(req, parsed);
+  const project = key ? getProjectByApiKey(extractApiKey(req) || "") : null;
+  const forward = () => handleMeter(new Request(req.url, { method: "POST", headers: req.headers, body: raw }), key);
+  if (!key || !project) return forward();
+
+  const claim = claimKey(project.id, key);
+  if (claim.state === "replay") {
+    return corsJson(claim.body as object, { status: claim.status, headers: { "Idempotent-Replayed": "true" } });
+  }
+  if (claim.state === "in_progress") {
+    return corsJson(
+      { error: "idempotency_key_in_use", message: "A request with this Idempotency-Key is still running." },
+      { status: 409 }
+    );
+  }
+  try {
+    const res = await forward();
+    if (res.status >= 500) {
+      releaseKey(project.id, key);
+      return res;
+    }
+    saveKey(project.id, key, res.status, await res.clone().json());
+    return res;
+  } catch (err) {
+    releaseKey(project.id, key);
+    throw err;
   }
 }

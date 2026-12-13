@@ -10,16 +10,18 @@ export function RepriceButton({
   pricedAt,
   liveDate,
   driftPercent,
+  missingCurrencies = false,
 }: {
   slug: string;
   pricedAt: string | null;
   liveDate: string | null;
   driftPercent: number | null;
+  missingCurrencies?: boolean;
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ tone: "green" | "red"; text: string } | null>(null);
-  const stale = driftPercent === null || driftPercent >= 0.5 || pricedAt !== liveDate;
+  const stale = missingCurrencies || driftPercent === null || driftPercent >= 0.5 || pricedAt !== liveDate;
 
   async function run() {
     setBusy(true);

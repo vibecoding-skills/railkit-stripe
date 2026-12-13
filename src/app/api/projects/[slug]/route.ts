@@ -3,6 +3,7 @@ import { canAccessProject, forbidden, getViewer, unauthorized } from "@/lib/auth
 import { AI_MODELS } from "@/lib/models";
 import type { ModelPrice } from "@/lib/types";
 import { projectForViewer } from "@/lib/projectView";
+import { projectRegions } from "@/lib/pricing";
 import { deleteProjectBySlug, getProjectBySlug, updateProjectBySlug } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
@@ -36,6 +37,7 @@ export async function PATCH(req: Request, ctx: Ctx) {
     creditUnitName?: unknown;
     geoPppDiscountPercent?: unknown;
     modelPrices?: unknown;
+    regionalPricing?: unknown;
   };
   try {
     body = await req.json();
@@ -73,6 +75,18 @@ export async function PATCH(req: Request, ctx: Ctx) {
         (id): id is string => typeof id === "string" && validModels.has(id)
       );
       if (filtered.length > 0) next.selectedModelIds = filtered;
+    }
+    if (Array.isArray(body.regionalPricing)) {
+      const wanted = new Map<string, number>();
+      for (const r of body.regionalPricing as Array<{ id?: unknown; percentOff?: unknown }>) {
+        const pct = Number(r?.percentOff);
+        if (typeof r?.id === "string" && pct >= 0 && pct <= 70) wanted.set(r.id, Math.round(pct));
+      }
+      next.regionalPricing = projectRegions(project).map((r) =>
+        wanted.has(r.id) ? { ...r, percentOff: wanted.get(r.id)! } : r
+      );
+      const india = next.regionalPricing.find((r) => r.id === "in");
+      if (india) next.geoPppDiscountPercent = india.percentOff;
     }
     if (typeof body.creditUnitName === "string" && body.creditUnitName.trim()) {
       next.creditUnitName = body.creditUnitName.trim().slice(0, 32);

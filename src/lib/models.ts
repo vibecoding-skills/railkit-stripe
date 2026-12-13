@@ -1,3 +1,4 @@
+import { CURRENCIES, roundPrice } from "@/lib/currency";
 export interface AIModelSpec {
   id: string;
   name: string;
@@ -199,22 +200,31 @@ export function computeModelRateCard(
   };
 }
 
-/** Credit packs priced in USD and converted to EUR/GBP/INR at the given rates. */
+/** Credit packs priced in USD and converted to every supported currency at the given rates. */
 export function buildCreditPacks(
   packPricesUsd: number[],
   creditPriceUsd: number,
-  rates: { EUR: number; GBP: number; INR: number },
+  rates: Record<string, number>,
   geoPppDiscountPercent: number
 ) {
   const ppp = 1 - Math.max(0, Math.min(70, geoPppDiscountPercent)) / 100;
-  return packPricesUsd.map((priceUsd, i) => ({
-    id: ["starter", "growth", "scale"][i] ?? `pack_${i + 1}`,
-    name: PACK_NAMES[i] ?? `Pack ${i + 1}`,
-    credits: Math.round(priceUsd / creditPriceUsd),
-    priceUsd,
-    priceEur: Number((priceUsd * rates.EUR).toFixed(2)),
-    priceGbp: Number((priceUsd * rates.GBP).toFixed(2)),
-    priceInr: Math.round(priceUsd * rates.INR),
-    priceInrAfterPpp: Math.round(priceUsd * rates.INR * ppp),
-  }));
+  return packPricesUsd.map((priceUsd, i) => {
+    const prices: Record<string, number> = { usd: priceUsd };
+    for (const c of CURRENCIES) {
+      if (c === "usd") continue;
+      const r = rates[c.toUpperCase()];
+      if (r > 0) prices[c] = roundPrice(priceUsd * r, c);
+    }
+    return {
+      id: ["starter", "growth", "scale"][i] ?? `pack_${i + 1}`,
+      name: PACK_NAMES[i] ?? `Pack ${i + 1}`,
+      credits: Math.round(priceUsd / creditPriceUsd),
+      priceUsd,
+      priceEur: prices.eur,
+      priceGbp: prices.gbp,
+      priceInr: prices.inr,
+      prices,
+      priceInrAfterPpp: Math.round(prices.inr * ppp),
+    };
+  });
 }

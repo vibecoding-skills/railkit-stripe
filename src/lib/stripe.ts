@@ -1,5 +1,6 @@
 import Stripe from "stripe";
-import type { StripeAccountStatus } from "./types";
+import type { StripeAccountStatus, StripeConnection } from "./types";
+import { decryptSecret } from "./secrets";
 
 let stripeInstance: Stripe | null = null;
 
@@ -24,6 +25,43 @@ export function getStripe(): Stripe {
     });
   }
   return stripeInstance;
+}
+
+const clients = new Map<string, { blob: string; client: Stripe }>();
+
+function newClient(key: string): Stripe {
+  return new Stripe(key, { typescript: true, appInfo: { name: "RailKit", version: "0.2.0" } });
+}
+
+/**
+ * The Stripe client for a website: the owner's own account when they connected
+ * one, otherwise RailKit's account.
+ */
+export function stripeFor(project?: { id?: string; stripeConnection?: StripeConnection } | null): Stripe {
+  const conn = project?.stripeConnection;
+  if (!conn) return getStripe();
+  const cacheKey = project?.id ?? conn.accountId;
+  const hit = clients.get(cacheKey);
+  if (hit && hit.blob === conn.keyEnc) return hit.client;
+  const client = newClient(decryptSecret(conn.keyEnc));
+  clients.set(cacheKey, { blob: conn.keyEnc, client });
+  return client;
+}
+
+/** True when the website's Stripe objects live in live mode. */
+export function projectLivemode(project?: { stripeConnection?: StripeConnection } | null): boolean {
+  if (project?.stripeConnection) return project.stripeConnection.livemode;
+  return (process.env.STRIPE_SECRET_KEY || "").startsWith("sk_live_");
+}
+
+/** Whether the website can call Stripe at all. */
+export function canBill(project?: { stripeConnection?: StripeConnection } | null): boolean {
+  return !!project?.stripeConnection || isStripeConfigured();
+}
+
+/** Client for a raw key the owner just pasted (not stored yet). */
+export function stripeFromKey(key: string): Stripe {
+  return newClient(key);
 }
 
 export function getAppUrl(req?: Request): string {

@@ -1,169 +1,111 @@
-import { allowedReturnUrl } from "@/lib/returnUrl";
 import crypto from "crypto";
+import { allowedReturnUrl } from "@/lib/returnUrl";
 import { corsJson, corsOptions } from "@/lib/cors";
-import { getAppUrl, getStripe, isStripeConfigured } from "@/lib/stripe";
-import {
-  findProjectCustomer,
-  getProjectBySlug,
-  upsertCustomer,
-} from "@/lib/store";
+import { canBill, getAppUrl, projectLivemode, stripeFor } from "@/lib/stripe";
+import { findProjectCustomer, getProjectBySlug, upsertCustomer } from "@/lib/store";
 import type { ProjectCustomer, RegionCode } from "@/lib/types";
 import { pingFromBrowser } from "@/lib/installPing";
+import { ensureRegionPromo, quote, regionForCountry } from "@/lib/pricing";
 
-const REGION_DEFAULTS: Record<
-  RegionCode,
-  {
-    currency: "usd" | "eur" | "inr";
-    defaultName: string;
-    address: {
-      line1: string;
-      city: string;
-      state: string;
-      postal_code: string;
-      country: string;
-    };
-  }
-> = {
-  US: {
-    currency: "usd",
-    defaultName: "Alex Rivera",
-    address: {
-      line1: "548 Market Street",
-      city: "San Francisco",
-      state: "CA",
-      postal_code: "94104",
-      country: "US",
-    },
-  },
-  EU: {
-    currency: "eur",
-    defaultName: "Elena Weber",
-    address: {
-      line1: "Friedrichstraße 123",
-      city: "Berlin",
-      state: "BE",
-      postal_code: "10117",
-      country: "DE",
-    },
-  },
-  IN: {
-    currency: "inr",
-    defaultName: "Aarav Sharma",
-    address: {
-      line1: "100 Feet Road, Indiranagar",
-      city: "Bengaluru",
-      state: "KA",
-      postal_code: "560038",
-      country: "IN",
-    },
-  },
-};
+const LEGACY_REGION_COUNTRY: Record<RegionCode, string> = { US: "US", EU: "DE", IN: "IN" };
 
 export async function OPTIONS() {
   return corsOptions();
 }
 
 export async function POST(req: Request) {
-  if (!isStripeConfigured()) {
-    return corsJson(
-      { error: "STRIPE_SECRET_KEY is not configured." },
-      { status: 400 }
-    );
-  }
-
   try {
     const body = (await req.json()) as {
       projectSlug?: string;
       packId?: string;
+      country?: string;
+      currency?: string;
       region?: RegionCode;
       userId?: string;
       email?: string;
       name?: string;
       returnUrl?: string;
+      /** Opt in to buying this pack again automatically when the balance drops below this many credits. */
+      autoTopUpBelow?: number;
     };
 
-    const projectSlug = (body.projectSlug || "").trim();
-    const project = getProjectBySlug(projectSlug);
-    if (project) pingFromBrowser(req, project);
+    const project = getProjectBySlug((body.projectSlug || "").trim());
     if (!project) {
-      return corsJson(
-        { error: "Project not found. Onboard a website first." },
-        { status: 404 }
-      );
+      return corsJson({ error: "Project not found. Onboard a website first." }, { status: 404 });
+    }
+    pingFromBrowser(req, project);
+    if (!canBill(project)) {
+      return corsJson({ error: "This website has no Stripe account connected." }, { status: 400 });
     }
 
-    const pack =
-      project.packs.find((p) => p.id === body.packId) ?? project.packs[0];
+    const pack = project.packs.find((p) => p.id === body.packId) ?? project.packs[0];
     if (!pack || !pack.stripePriceId) {
-      return corsJson(
-        { error: "Selected credit pack is not provisioned on Stripe." },
-        { status: 400 }
-      );
+      return corsJson({ error: "Selected credit pack is not provisioned on Stripe." }, { status: 400 });
     }
 
-    const region: RegionCode =
-      body.region === "EU" || body.region === "IN" ? body.region : "US";
-    const regionConfig = REGION_DEFAULTS[region];
+    const country =
+      (body.country || "").trim() || (body.region ? LEGACY_REGION_COUNTRY[body.region] : "") || null;
+    const q = quote(project, country, body.currency);
+    const currency = q.currency;
+    const packQuote = q.packs.find((p) => p.id === pack.id)!;
 
-    const shortId = crypto.randomBytes(3).toString("hex");
     const emailGiven = (body.email || "").trim();
     const externalUserId = (body.userId || "").trim() || emailGiven;
     if (!externalUserId || (!body.userId?.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailGiven))) {
-      // Credits must belong to someone the website can identify.
       return corsJson(
         { error: "Sign in to the website first, or enter your email to buy credits." },
         { status: 400 }
       );
     }
-    const email =
-      (body.email || "").trim() && (body.email || "").includes("@")
-        ? body.email!.trim()
-        : externalUserId.includes("@")
-          ? externalUserId
-          : `${externalUserId.replace(/[^a-zA-Z0-9._-]/g, "") || "user"}@${project.domain}`;
-    // Real buyers enter their own name and billing address in Stripe Checkout.
+    const email = emailGiven.includes("@")
+      ? emailGiven
+      : externalUserId.includes("@")
+        ? externalUserId
+        : `${externalUserId.replace(/[^a-zA-Z0-9._-]/g, "") || "user"}@${project.domain}`;
     const buyerName = body.name?.trim() || "";
 
-    const stripe = getStripe();
+    const stripe = stripeFor(project);
     const appUrl = getAppUrl(req);
+    const livemode = projectLivemode(project);
 
-    // Reuse existing customer for this project + externalUserId if currency matches
-    let customer: ProjectCustomer | null = findProjectCustomer(
-      project.id,
-      externalUserId
-    );
-
-    if (!customer || customer.currency !== regionConfig.currency) {
-      // 1. Create Test Clock so 30-day billing cycle advancement works live
-      const testClock = await stripe.testHelpers.testClocks.create({
-        frozen_time: Math.floor(Date.now() / 1000),
-        name: `${project.name} · ${externalUserId} (${region})`,
-      });
-
-      // 2. Create Stripe Customer with India RBI/FEMA export-safe non-IN address for USD/EUR
+    // A Stripe customer holds one currency for metered billing, so a new
+    // currency means a new customer record.
+    let customer: ProjectCustomer | null = findProjectCustomer(project.id, externalUserId);
+    if (!customer || customer.currency !== currency) {
+      let testClockId: string | undefined;
+      if (!livemode) {
+        try {
+          const clock = await stripe.testHelpers.testClocks.create({
+            frozen_time: Math.floor(Date.now() / 1000),
+            name: `${project.name} · ${externalUserId} (${currency.toUpperCase()})`.slice(0, 300),
+          });
+          testClockId = clock.id;
+        } catch {
+          // Test clocks are optional (restricted keys may not allow them).
+        }
+      }
       const stripeCustomer = await stripe.customers.create({
         ...(buyerName ? { name: buyerName } : {}),
         email,
-        test_clock: testClock.id,
+        ...(testClockId ? { test_clock: testClockId } : {}),
         metadata: {
           railkit_project_id: project.id,
           railkit_project_slug: project.slug,
           railkit_external_user_id: externalUserId,
-          railkit_region: region,
-          export_guardrails: "active",
+          railkit_country: q.country ?? "",
         },
       });
-
       customer = {
-        id: `cust_${shortId}`,
+        id: `cust_${crypto.randomBytes(3).toString("hex")}`,
         projectId: project.id,
         externalUserId,
         email,
         name: buyerName || email,
-        region,
-        currency: regionConfig.currency,
+        region: q.country ?? "",
+        country: q.country ?? undefined,
+        currency,
         stripeCustomerId: stripeCustomer.id,
-        testClockId: testClock.id,
+        testClockId,
         creditsGranted: 0,
         creditsUsed: 0,
         totalPaidUsd: 0,
@@ -176,56 +118,53 @@ export async function POST(req: Request) {
       upsertCustomer(customer);
     }
 
-    // Payment always lands on RailKit's receipt page (which verifies the session
-    // and grants credits); it then offers a link back to the customer's site.
-    const returnTo =
-      allowedReturnUrl(body.returnUrl, project.domain, new URL(appUrl).hostname) ?? "";
+    const region = regionForCountry(project, q.country);
+    const promotionCode = region ? await ensureRegionPromo(stripe, project, region) : null;
+
+    const autoTopUpBelow = Math.floor(Number(body.autoTopUpBelow) || 0);
+    const wantsAutoTopUp = autoTopUpBelow > 0 && q.autoTopUpAvailable;
+
+    const returnTo = allowedReturnUrl(body.returnUrl, project.domain, new URL(appUrl).hostname) ?? "";
     const receiptUrl = `${appUrl}/p/${encodeURIComponent(project.slug)}?${
       returnTo ? `return=${encodeURIComponent(returnTo)}&` : ""
     }`;
 
-    const exportDescription = `${project.name} — ${pack.name} Pack (${pack.credits.toLocaleString()} ${project.creditUnitName}) — AI Software Export Service (${project.domain})`;
+    const metadata: Record<string, string> = {
+      railkit_project_id: project.id,
+      railkit_project_slug: project.slug,
+      railkit_customer_id: customer.id,
+      railkit_pack_id: pack.id,
+      railkit_credits: String(pack.credits),
+      railkit_country: q.country ?? "",
+      ...(region ? { railkit_region: region.id } : {}),
+      ...(wantsAutoTopUp ? { railkit_auto_topup_below: String(autoTopUpBelow) } : {}),
+    };
 
-    // NEVER enable automatic_tax on India Stripe Sandbox
+    // Stripe Tax is not available to India-based accounts, so it stays off.
     const session = await stripe.checkout.sessions.create({
       mode: "payment",
       customer: customer.stripeCustomerId,
-      customer_update: {
-        name: "auto",
-        address: "auto",
-      },
+      customer_update: { name: "auto", address: "auto" },
+      // Required for payments from outside India (export declaration).
       billing_address_collection: "required",
-      currency: regionConfig.currency,
-      line_items: [
-        {
-          price: pack.stripePriceId,
-          quantity: 1,
-        },
-      ],
-      ...(region === "IN" && project.stripe.promoCodeId
+      currency,
+      line_items: [{ price: pack.stripePriceId, quantity: 1 }],
+      ...(promotionCode ? { discounts: [{ promotion_code: promotionCode }] } : {}),
+      payment_intent_data: {
+        description: `${project.name} — ${pack.name} (${pack.credits.toLocaleString()} ${project.creditUnitName}), AI software service from ${project.domain}`,
+        metadata,
+        ...(wantsAutoTopUp ? { setup_future_usage: "off_session" as const } : {}),
+      },
+      ...(wantsAutoTopUp
         ? {
-            discounts: [{ promotion_code: project.stripe.promoCodeId }],
+            custom_text: {
+              submit: {
+                message: `We'll save your card and buy ${pack.credits.toLocaleString()} ${project.creditUnitName} again whenever your balance drops below ${autoTopUpBelow.toLocaleString()}. You can turn this off any time.`,
+              },
+            },
           }
         : {}),
-      payment_intent_data: {
-        description: exportDescription,
-        metadata: {
-          railkit_project_id: project.id,
-          railkit_project_slug: project.slug,
-          railkit_customer_id: customer.id,
-          railkit_pack_id: pack.id,
-          railkit_credits: String(pack.credits),
-          railkit_region: region,
-        },
-      },
-      metadata: {
-        railkit_project_id: project.id,
-        railkit_project_slug: project.slug,
-        railkit_customer_id: customer.id,
-        railkit_pack_id: pack.id,
-        railkit_credits: String(pack.credits),
-        railkit_region: region,
-      },
+      metadata,
       success_url: `${receiptUrl}session_id={CHECKOUT_SESSION_ID}`,
       cancel_url: returnTo || `${receiptUrl}canceled=1&user=${encodeURIComponent(externalUserId)}`,
     });
@@ -235,12 +174,13 @@ export async function POST(req: Request) {
       sessionId: session.id,
       customerId: customer.id,
       stripeCustomerId: customer.stripeCustomerId,
+      currency,
+      amount: packQuote.finalAmount,
+      regionalDiscount: q.region,
+      autoTopUp: wantsAutoTopUp,
     });
   } catch (err) {
-    const message =
-      err instanceof Error
-        ? err.message
-        : "Failed to create Stripe Checkout Session";
+    const message = err instanceof Error ? err.message : "Failed to create Stripe Checkout Session";
     return corsJson({ error: message }, { status: 500 });
   }
 }

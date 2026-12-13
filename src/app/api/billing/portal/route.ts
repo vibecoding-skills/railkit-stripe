@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { authorizeCustomer } from "@/lib/auth";
-import { getAppUrl, getStripe, isStripeConfigured } from "@/lib/stripe";
+import { getAppUrl, isStripeConfigured, stripeFor } from "@/lib/stripe";
+import { getProjectById } from "@/lib/store";
 
 export async function POST(req: Request) {
   if (!isStripeConfigured()) {
@@ -19,7 +20,7 @@ export async function POST(req: Request) {
     if ("error" in auth) return auth.error;
     const customer = auth.customer;
 
-    const stripe = getStripe();
+    const stripe = stripeFor(getProjectById(customer.projectId));
     const appUrl = getAppUrl(req);
     const returnPath =
       typeof body.returnPath === "string" && body.returnPath.startsWith("/") && !body.returnPath.startsWith("//")

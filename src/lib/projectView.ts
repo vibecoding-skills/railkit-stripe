@@ -20,8 +20,22 @@ export function installStatus(project: Project): InstallStatus {
 export function projectForViewer(project: Project, viewer: Viewer | null) {
   const isOwner =
     !!viewer && (viewer.kind === "operator" || project.ownerId === viewer.user.id);
+  const { stripeConnection, ...rest } = project;
   return {
-    ...project,
+    ...rest,
+    // Encrypted key and webhook secret never leave the server.
+    stripeAccount: stripeConnection
+      ? {
+          accountId: stripeConnection.accountId,
+          accountName: stripeConnection.accountName,
+          country: stripeConnection.country,
+          livemode: stripeConnection.livemode,
+          keyType: stripeConnection.keyType,
+          keyLast4: stripeConnection.keyLast4,
+          webhook: !!stripeConnection.webhookEndpointId,
+          connectedAt: stripeConnection.connectedAt,
+        }
+      : null,
     apiKey: isOwner ? project.apiKey : "",
     apiKeyMasked: maskApiKey(project.apiKey),
     installStatus: installStatus(project),
