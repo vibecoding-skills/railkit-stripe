@@ -7,6 +7,7 @@ export const metadata = { title: "Documentation" };
 const SECTIONS = [
   { id: "overview", label: "Overview" },
   { id: "add-website", label: "1. Add your website" },
+  { id: "connect-stripe", label: "Connect your Stripe account" },
   { id: "widget", label: "2. Install the widget" },
   { id: "metering-api", label: "3. Meter usage" },
   { id: "proxy", label: "Model proxy (optional)" },
@@ -79,6 +80,15 @@ export default async function DocsPage() {
           You&apos;ll get a <strong className="text-zinc-800">website slug</strong> (public, used by the widget) and a
           <strong className="text-zinc-800"> secret key</strong> starting with <C>rk_proj_</C> (server only — never put it in
           browser code).
+        </P>
+
+        <H2 id="connect-stripe">Connect your Stripe account</H2>
+        <P>
+          To take real payments, link your own Stripe account with a restricted key, so payments settle to you. Follow the{" "}
+          <Link href="/docs/connect-stripe" className="font-medium text-indigo-600 hover:text-indigo-500">
+            step-by-step guide
+          </Link>
+          : create the account, set up exports from India, make the key, link it, test it and go live.
         </P>
 
         <H2 id="widget">2. Install the widget</H2>

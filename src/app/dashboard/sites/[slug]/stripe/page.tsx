@@ -69,6 +69,12 @@ export default async function StripePage({ params }: { params: Promise<{ slug: s
           </div>
         </div>
       </Card>
+      {conn && (
+        <Card>
+          <CardHeader title="Replace key" description="Rotate the key Tokentill uses for your account, for example after rolling it in Stripe." />
+          <StripeKeyForm slug={slug} rotate />
+        </Card>
+      )}
       {!conn && (
         <Card>
           <CardHeader

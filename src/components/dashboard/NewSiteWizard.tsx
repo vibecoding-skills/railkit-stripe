@@ -464,7 +464,10 @@ export function NewSiteWizard() {
                 />
                 <p className="mt-1.5 text-xs text-zinc-500">
                   A restricted key needs write access to Billing, Checkout Sessions, Customers, Products, Prices, Coupons,
-                  Promotion codes, PaymentIntents and Webhook endpoints.
+                  Promotion codes, PaymentIntents and Webhook endpoints.{" "}
+                  <a href="/docs/connect-stripe" target="_blank" className="font-medium text-indigo-600 hover:text-indigo-500">
+                    Step-by-step guide
+                  </a>
                 </p>
               </div>
             )}

@@ -100,7 +100,7 @@ const COMPARISON: string[][] = [
 const FAQ = [
   {
     q: "Do I need my own Stripe account?",
-    a: "To take real payments, yes. Create a free account at stripe.com, then paste a secret or restricted key when you add your website (or later on its Stripe tab). Tokentill checks the key, stores it encrypted, and creates the meter, prices, coupons and webhook in your account, so payments settle to you and nothing is pooled. To try Tokentill first, skip the key and your site runs on Tokentill's Stripe test account with test cards. Your users never need a Stripe account; they just pay at checkout.",
+    a: "To take real payments, yes. Create a free account at stripe.com, then paste a secret or restricted key when you add your website (or later on its Stripe tab). Tokentill checks the key, stores it encrypted, and creates the meter, prices, coupons and webhook in your account, so payments settle to you and nothing is pooled. To try Tokentill first, skip the key and your site runs on Tokentill's Stripe test account with test cards. Your users never need a Stripe account; they just pay at checkout. The Connect your Stripe account guide in the docs walks through every step.",
   },
   {
     q: "Why not just use Stripe Billing directly?",

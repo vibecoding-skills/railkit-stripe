@@ -24,19 +24,52 @@ export async function POST(req: Request, ctx: { params: Promise<{ slug: string }
   const project = getProjectBySlug(slug);
   if (!project || !canAccessProject(viewer, project)) return forbidden();
 
+  let key = "";
+  let rotate = false;
+  try {
+    const b = (await req.clone().json()) as { stripeKey?: unknown; rotate?: unknown };
+    key = String(b.stripeKey ?? "").trim();
+    rotate = b.rotate === true;
+  } catch {
+    return NextResponse.json({ error: "Invalid request." }, { status: 400 });
+  }
+
+  // Replace the key of an already-connected account (rotation): same account only.
+  if (rotate) {
+    const conn = project.stripeConnection;
+    if (!conn) return NextResponse.json({ error: "This website isn't on your own Stripe account yet." }, { status: 400 });
+    try {
+      const next = await inspectStripeKey(key);
+      if (next.accountId !== conn.accountId || next.livemode !== conn.livemode) {
+        return NextResponse.json(
+          { error: "That key belongs to a different Stripe account or mode. Use a key from the same account." },
+          { status: 409 }
+        );
+      }
+      updateProjectBySlug(project.slug, (p) => ({
+        ...p,
+        stripeConnection: p.stripeConnection && {
+          ...p.stripeConnection,
+          keyEnc: next.keyEnc,
+          keyLast4: next.keyLast4,
+          keyType: next.keyType,
+        },
+      }));
+      return NextResponse.json({ ok: true, rotated: true, keyLast4: next.keyLast4 });
+    } catch (err) {
+      return NextResponse.json(
+        { error: err instanceof StripeKeyError ? err.message : "Could not check that key." },
+        { status: 400 }
+      );
+    }
+  }
+
   const hasCustomers = readStore().customers.some((c) => c.projectId === project.id);
   if (hasCustomers) {
     return NextResponse.json(
       { error: "This website already has customers in the current Stripe account. Add a new website to use a different account." },
       { status: 409 }
     );
-  }
-
-  let key = "";
-  try {
-    key = String(((await req.json()) as { stripeKey?: unknown }).stripeKey ?? "").trim();
-  } catch {
-    return NextResponse.json({ error: "Invalid request." }, { status: 400 });
   }
 
   try {
