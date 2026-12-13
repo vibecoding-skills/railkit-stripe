@@ -2,7 +2,7 @@ import { CURRENCIES, roundPrice } from "@/lib/currency";
 export interface AIModelSpec {
   id: string;
   name: string;
-  provider: "Google" | "OpenAI" | "Anthropic";
+  provider: "Google" | "OpenAI" | "Anthropic" | "DeepSeek" | "Qwen" | "Mistral" | "xAI" | "Moonshot" | "Meta";
   inputCostPer1MUsd: number;
   outputCostPer1MUsd: number;
   contextWindow: string;
@@ -15,6 +15,121 @@ export interface AIModelSpec {
  * own `modelPrices` when set.
  */
 export const AI_MODELS: AIModelSpec[] = [
+  // Latest models (list prices per 1M tokens, December 2026).
+  { id: "deepseek-v4.1-flash", name: "DeepSeek V4.1 Flash", provider: "DeepSeek", inputCostPer1MUsd: 0.05, outputCostPer1MUsd: 0.48, contextWindow: "128K", tier: "fast" },
+  { id: "qwen4-max", name: "Qwen4 Max", provider: "Qwen", inputCostPer1MUsd: 1.425, outputCostPer1MUsd: 4.275, contextWindow: "256K", tier: "balanced" },
+  { id: "mistral-large-4", name: "Mistral Large 4", provider: "Mistral", inputCostPer1MUsd: 0.7, outputCostPer1MUsd: 2.1, contextWindow: "256K", tier: "balanced" },
+  { id: "grok-4.7", name: "Grok 4.7", provider: "xAI", inputCostPer1MUsd: 2, outputCostPer1MUsd: 6, contextWindow: "256K", tier: "balanced" },
+  { id: "kimi-k3.1-pro", name: "Kimi K3.1 Pro", provider: "Moonshot", inputCostPer1MUsd: 0.253, outputCostPer1MUsd: 8.1, contextWindow: "256K", tier: "balanced" },
+  { id: "llama-4-maverick", name: "Llama 4 Maverick", provider: "Meta", inputCostPer1MUsd: 0.35, outputCostPer1MUsd: 1, contextWindow: "1M", tier: "fast" },
+  {
+    id: "gpt-6.3-astra",
+    name: "GPT-6.3 Astra",
+    provider: "OpenAI",
+    inputCostPer1MUsd: 8,
+    outputCostPer1MUsd: 40,
+    contextWindow: "1M",
+    tier: "flagship",
+  },
+  {
+    id: "gpt-6.2-sol",
+    name: "GPT-6.2 Sol",
+    provider: "OpenAI",
+    inputCostPer1MUsd: 2,
+    outputCostPer1MUsd: 10,
+    contextWindow: "1M",
+    tier: "balanced",
+  },
+  {
+    id: "gpt-6.1-terra",
+    name: "GPT-6.1 Terra",
+    provider: "OpenAI",
+    inputCostPer1MUsd: 1,
+    outputCostPer1MUsd: 5,
+    contextWindow: "1M",
+    tier: "balanced",
+  },
+  {
+    id: "gpt-6-luna",
+    name: "GPT-6 Luna",
+    provider: "OpenAI",
+    inputCostPer1MUsd: 0.1,
+    outputCostPer1MUsd: 0.5,
+    contextWindow: "400K",
+    tier: "fast",
+  },
+  {
+    id: "gemini-4-carbon",
+    name: "Gemini 4 Carbon",
+    provider: "Google",
+    inputCostPer1MUsd: 4,
+    outputCostPer1MUsd: 20,
+    contextWindow: "2M",
+    tier: "flagship",
+  },
+  {
+    id: "gemini-4-neon",
+    name: "Gemini 4 Neon",
+    provider: "Google",
+    inputCostPer1MUsd: 3,
+    outputCostPer1MUsd: 15,
+    contextWindow: "1M",
+    tier: "balanced",
+  },
+  {
+    id: "gemini-4-hydrogen",
+    name: "Gemini 4 Hydrogen",
+    provider: "Google",
+    inputCostPer1MUsd: 1.5,
+    outputCostPer1MUsd: 7.5,
+    contextWindow: "1M",
+    tier: "fast",
+  },
+  {
+    id: "gemini-nano-banana-3",
+    name: "Nano Banana 3 (image)",
+    provider: "Google",
+    inputCostPer1MUsd: 1.5,
+    outputCostPer1MUsd: 30,
+    contextWindow: "Image",
+    tier: "balanced",
+  },
+  {
+    id: "claude-fable-5.2",
+    name: "Claude Fable 5.2",
+    provider: "Anthropic",
+    inputCostPer1MUsd: 8,
+    outputCostPer1MUsd: 40,
+    contextWindow: "1M",
+    tier: "flagship",
+  },
+  {
+    id: "claude-opus-5.5",
+    name: "Claude Opus 5.5",
+    provider: "Anthropic",
+    inputCostPer1MUsd: 4,
+    outputCostPer1MUsd: 20,
+    contextWindow: "1M",
+    tier: "flagship",
+  },
+  {
+    id: "claude-sonnet-5.5",
+    name: "Claude Sonnet 5.5",
+    provider: "Anthropic",
+    inputCostPer1MUsd: 2,
+    outputCostPer1MUsd: 10,
+    contextWindow: "1M",
+    tier: "balanced",
+  },
+  {
+    id: "claude-haiku-5.5",
+    name: "Claude Haiku 5.5",
+    provider: "Anthropic",
+    inputCostPer1MUsd: 0.1,
+    outputCostPer1MUsd: 0.5,
+    contextWindow: "200K",
+    tier: "fast",
+  },
   {
     id: "gemini-3.1-flash-lite",
     name: "Gemini 3.1 Flash-Lite",
@@ -92,6 +207,13 @@ export class UnknownModelError extends Error {
       `Model "${modelId}" has no price set for this website. Add it under Pricing in the Tokentill dashboard.`
     );
   }
+}
+
+/** Any model an owner adds themselves (DeepSeek, Qwen, a fine-tune…): a plain id. */
+export const CUSTOM_MODEL_ID = /^[a-z0-9][a-z0-9._:/-]{0,79}$/i;
+
+export function isKnownOrCustomModelId(id: unknown): id is string {
+  return typeof id === "string" && (!!findModel(id) || CUSTOM_MODEL_ID.test(id));
 }
 
 export function findModel(modelId: string): AIModelSpec | undefined {

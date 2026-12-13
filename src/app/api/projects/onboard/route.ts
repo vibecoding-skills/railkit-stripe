@@ -1,6 +1,6 @@
 import crypto from "crypto";
 import { NextResponse } from "next/server";
-import { AI_MODELS, buildCreditPacks, listPrice } from "@/lib/models";
+import { AI_MODELS, buildCreditPacks, CUSTOM_MODEL_ID, listPrice } from "@/lib/models";
 import { FxUnavailableError, getUsdRates } from "@/lib/fx";
 import { fetchWebsiteMetadata, recommendNaming } from "@/lib/onboard";
 import { getAppUrl, getStripe, isStripeConfigured, projectLivemode, stripeFromKey } from "@/lib/stripe";
@@ -81,8 +81,11 @@ export async function POST(req: Request) {
     );
 
     const validModelSet = new Set(AI_MODELS.map((m) => m.id));
+    // Built-in models, or any custom model id the owner priced themselves.
     const finalModelIds = Array.isArray(body.selectedModelIds)
-      ? body.selectedModelIds.filter((id) => validModelSet.has(id))
+      ? [...new Set(body.selectedModelIds)]
+          .filter((id) => validModelSet.has(id) || (CUSTOM_MODEL_ID.test(id) && !!body.modelPrices?.[id]))
+          .slice(0, 40)
       : [];
     if (finalModelIds.length === 0) {
       return NextResponse.json({ error: "Choose at least one AI model." }, { status: 400 });
@@ -92,9 +95,9 @@ export async function POST(req: Request) {
     const modelPrices: Record<string, ModelPrice> = {};
     for (const id of finalModelIds) {
       const given = body.modelPrices?.[id];
-      const fallback = listPrice(id)!;
-      const inP = Number(given?.inputPer1MUsd ?? fallback.inputPer1MUsd);
-      const outP = Number(given?.outputPer1MUsd ?? fallback.outputPer1MUsd);
+      const fallback = listPrice(id);
+      const inP = Number(given?.inputPer1MUsd ?? fallback?.inputPer1MUsd);
+      const outP = Number(given?.outputPer1MUsd ?? fallback?.outputPer1MUsd);
       if (!(inP >= 0 && outP >= 0 && inP < 10000 && outP < 10000)) {
         return NextResponse.json({ error: `Enter valid token prices for ${id}.` }, { status: 400 });
       }

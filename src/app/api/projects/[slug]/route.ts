@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { canAccessProject, forbidden, getViewer, readOnlyFor, readOnlyResponse, unauthorized } from "@/lib/auth";
-import { AI_MODELS } from "@/lib/models";
+import { AI_MODELS, CUSTOM_MODEL_ID } from "@/lib/models";
 import type { ModelPrice } from "@/lib/types";
 import { projectForViewer } from "@/lib/projectView";
 import { projectRegions } from "@/lib/pricing";
@@ -66,7 +66,7 @@ export async function PATCH(req: Request, ctx: Ctx) {
     if (body.modelPrices && typeof body.modelPrices === "object") {
       const next_prices: Record<string, ModelPrice> = { ...(project.modelPrices ?? {}) };
       for (const [id, raw] of Object.entries(body.modelPrices as Record<string, unknown>)) {
-        if (!validModels.has(id) || !raw || typeof raw !== "object") continue;
+        if (!(validModels.has(id) || CUSTOM_MODEL_ID.test(id)) || !raw || typeof raw !== "object") continue;
         const r = raw as { inputPer1MUsd?: unknown; outputPer1MUsd?: unknown };
         const inP = Number(r.inputPer1MUsd);
         const outP = Number(r.outputPer1MUsd);
@@ -78,7 +78,8 @@ export async function PATCH(req: Request, ctx: Ctx) {
     }
     if (Array.isArray(body.selectedModelIds)) {
       const filtered = body.selectedModelIds.filter(
-        (id): id is string => typeof id === "string" && validModels.has(id)
+        (id): id is string =>
+          typeof id === "string" && (validModels.has(id) || (CUSTOM_MODEL_ID.test(id) && !!next.modelPrices?.[id]))
       );
       if (filtered.length > 0) next.selectedModelIds = filtered;
     }

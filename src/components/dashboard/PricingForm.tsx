@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { Alert, Button, Card, CardHeader, Input, Label } from "@/components/ui/primitives";
 import { AI_MODELS, computeModelRateCard, listPrice, type ModelPrice } from "@/lib/models";
+import { AddModel } from "@/components/dashboard/AddModel";
 
 export function PricingForm({
   slug,
@@ -24,7 +25,10 @@ export function PricingForm({
   const [models, setModels] = useState(initial.models);
   const [unit, setUnit] = useState(initial.unit);
   const [prices, setPrices] = useState<Record<string, ModelPrice>>(() =>
-    Object.fromEntries(AI_MODELS.map((m) => [m.id, initial.modelPrices[m.id] ?? listPrice(m.id)!]))
+    ({
+      ...Object.fromEntries(AI_MODELS.map((m) => [m.id, initial.modelPrices[m.id] ?? listPrice(m.id)!])),
+      ...initial.modelPrices,
+    })
   );
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ tone: "green" | "red"; text: string } | null>(null);
@@ -148,6 +152,17 @@ export function PricingForm({
               })}
             </tbody>
           </table>
+        </div>
+        <div className="px-5 pb-4">
+          <AddModel
+            existing={models}
+            custom={models.filter((m) => !AI_MODELS.some((x) => x.id === m))}
+            onAdd={(id, inp, out) => {
+              setPrices((p) => ({ ...p, [id]: { inputPer1MUsd: inp, outputPer1MUsd: out } }));
+              setModels((m) => [...m, id]);
+            }}
+            onRemove={(id) => setModels((m) => m.filter((x) => x !== id))}
+          />
         </div>
         {msg && <Alert tone={msg.tone}>{msg.text}</Alert>}
         <div className="flex justify-end">

@@ -4,6 +4,7 @@ import { ArrowLeft, Check, Loader2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { Alert, Button, Card, Input, Label } from "@/components/ui/primitives";
+import { AddModel } from "@/components/dashboard/AddModel";
 import {
   AI_MODELS,
   buildCreditPacks,
@@ -298,6 +299,15 @@ export function NewSiteWizard() {
                   </tbody>
                 </table>
               </div>
+              <AddModel
+                existing={models}
+                custom={models.filter((m) => !AI_MODELS.some((x) => x.id === m))}
+                onAdd={(id, inp, out) => {
+                  setPrices((p) => ({ ...p, [id]: { inputPer1MUsd: inp, outputPer1MUsd: out } }));
+                  setModels((m) => [...m, id]);
+                }}
+                onRemove={(id) => setModels((m) => m.filter((x) => x !== id))}
+              />
             </Card>
           )}
 
