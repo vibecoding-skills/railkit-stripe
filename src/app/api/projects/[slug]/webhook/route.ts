@@ -16,7 +16,7 @@ async function load(req: Request, ctx: Ctx) {
   const { slug } = await ctx.params;
   const project = getProjectBySlug(slug);
   if (!project || !canAccessProject(viewer, project)) return { error: forbidden() } as const;
-  return { project } as const;
+  return { viewer, project } as const;
 }
 
 /** Set the webhook URL. Returns a new signing secret (shown once). Body: { url, test?: true } */

@@ -2,6 +2,7 @@ import Link from "next/link";
 import { ArrowRight, Globe2, Plus } from "lucide-react";
 import { Badge, ButtonLink, Card, Dot } from "@/components/ui/primitives";
 import { listSitesForViewer, num, requireViewer, STATUS_LABEL, usd } from "@/lib/dashboardData";
+import { StartHere } from "@/components/dashboard/StartHere";
 
 export default async function DashboardHome() {
   const viewer = await requireViewer();
@@ -27,6 +28,8 @@ export default async function DashboardHome() {
           </ButtonLink>
         )}
       </div>
+
+      <StartHere demoSlug={sites.find((s) => s.project.demoLocked)?.project.slug ?? null} />
 
       {sites.length === 0 ? (
         <Card className="mt-8 px-6 py-14 text-center">

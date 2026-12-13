@@ -17,11 +17,18 @@ export default async function SiteLayout({
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await params;
-  const { site } = await loadSite(slug);
+  const { site, viewer } = await loadSite(slug);
+  const readOnly = !!site.project.demoLocked && viewer.kind !== "operator";
   const p = site.project;
   const st = STATUS_LABEL[site.status];
   return (
     <div className="mx-auto max-w-5xl">
+      {readOnly && (
+        <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-[13px] text-amber-900">
+          Shared demo website: change anything you like (pricing, plans, trials, webhooks, Stripe key). Only deleting it is turned off.{" "}
+          <a href="/dashboard/new" className="font-medium underline">Add your own website</a> to start fresh.
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-3">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src={p.faviconUrl} alt="" width={40} height={40} className="h-10 w-10 rounded-lg border border-zinc-200 bg-white" />

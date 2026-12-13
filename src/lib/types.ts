@@ -200,6 +200,8 @@ export interface Project {
   stripe: ProjectStripeResources;
   /** Purchasing-power discounts by country group. Defaults apply when unset. */
   regionalPricing?: RegionalPrice[];
+  /** Shared demo website: owners can look but not change it (operators can). */
+  demoLocked?: boolean;
   /** Monthly plans with included credits. */
   plans?: Plan[];
   /** Where Tokentill sends signed events for this website. */

@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { canAccessProject, forbidden, getViewer, unauthorized } from "@/lib/auth";
+import { canAccessProject, forbidden, getViewer, readOnlyFor, readOnlyResponse, unauthorized } from "@/lib/auth";
 import { AI_MODELS } from "@/lib/models";
 import type { ModelPrice } from "@/lib/types";
 import { projectForViewer } from "@/lib/projectView";
@@ -122,6 +122,7 @@ export async function PATCH(req: Request, ctx: Ctx) {
 export async function DELETE(req: Request, ctx: Ctx) {
   const auth = await authorize(req, ctx);
   if ("error" in auth) return auth.error;
+  if (readOnlyFor(auth.viewer, auth.project)) return readOnlyResponse();
   deleteProjectBySlug(auth.project.slug);
   return NextResponse.json({ deleted: true, slug: auth.project.slug });
 }

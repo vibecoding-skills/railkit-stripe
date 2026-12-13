@@ -169,6 +169,18 @@ export function forbidden(message = "You don't have access to this website."): N
   return NextResponse.json({ error: message }, { status: 404 });
 }
 
+/** True when this viewer may not delete the website (shared demo). */
+export function readOnlyFor(viewer: Viewer | null, project: { demoLocked?: boolean }): boolean {
+  return !!project.demoLocked && viewer?.kind !== "operator";
+}
+
+export function readOnlyResponse(): NextResponse {
+  return NextResponse.json(
+    { error: "This is the shared demo website, so it can't be deleted. Add your own website to try deleting one." },
+    { status: 403 }
+  );
+}
+
 /** Resolve a customer only if it belongs to a website the viewer can access. */
 export function authorizeCustomer(
   req: Request,
