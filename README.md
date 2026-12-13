@@ -1,53 +1,77 @@
-# RailKit — Multi-Tenant AI Token Valuation & Stripe Billing Platform
+# RailKit: charge your users for AI, at the margin you choose
 
-> **Built for Stripe × The Product Folks: *Make It Count* (2026)**  
-> **Tracks:** Usage-Based · Cross-Border · Micro-Transactions
+> Built for **Stripe × The Product Folks: *Make It Count* (2026)**. Tracks: Usage-Based · Cross-Border · Micro-Transactions.
+>
+> **Live:** https://railkit-125289539446.asia-south1.run.app (Stripe sandbox; use card `4242 4242 4242 4242`)
 
-- **Live App (Google Cloud Run):** https://railkit-125289539446.asia-south1.run.app
-- **Proposal:** [PROPOSAL.md](./PROPOSAL.md)
-- **Architecture & Analysis:** [ARCHITECTURE_AND_ANALYSIS.md](./ARCHITECTURE_AND_ANALYSIS.md)
+AI products pay their model providers per token but usually charge users a flat subscription, so heavy users eat the margin. RailKit sits between your app and the model provider: every request is priced from the **real tokens it used**, converted into credits at **your** margin, deducted from a prepaid balance, and billed through **your own Stripe account** with **your own model keys**. You don't hand revenue to a reseller or a merchant of record.
 
----
+## Try it in 3 minutes
 
-## What RailKit Does
+1. **See it from a user's side:** open [`/pixelmint`](https://railkit-125289539446.asia-south1.run.app/pixelmint). PixelMint is a sample customer site (an AI image studio). Sign in with any email, generate an image, and watch the credit balance drop by what that Gemini call actually cost plus margin. When you run out, the RailKit widget opens and you can buy a pack through Stripe Checkout in USD, EUR, GBP or INR.
+2. **See it from the owner's side:** [sign up](https://railkit-125289539446.asia-south1.run.app/signup), click **Add website**, enter any URL, and set model costs, credit price, pack prices and margin. RailKit then creates the Stripe objects listed below, gives you a one-line snippet and a secret key, and shows **Connected** as soon as the snippet loads on your site.
+3. **Advance time:** on a customer's page in the dashboard, advance their Stripe test clock a month to see usage beyond their credits land on a real invoice.
 
-**RailKit** lets **any live SaaS or AI website** onboard in 60 seconds, value its AI tokens against real model costs & target margins, drop a **1-line Checkout & Token Widget** onto its own site, and meter usage on **Stripe Billing** — without giving up 6%+ of revenue or customer ownership to a third-party Merchant of Record.
+## How it works
 
-### Core Capabilities
-1. **Onboard Any Live Website (`POST /api/projects/onboard`):**
-   - Enter any website URL (e.g., `https://eqdoc.com`, `https://yourapp.ai`).
-   - RailKit fetches the site's metadata & favicon, mints a project API key (`rk_proj_...`), and provisions live **Stripe Billing Meters**, **Products**, **Multi-Currency Credit Pack Prices (USD / EUR / GBP / INR)**, **Metered Overage Prices**, **Geo-PPP Promo Codes**, and **Usage Alerts**.
-2. **Real-Time AI Token Valuation Engine (`POST /api/v1/tokens/value`):**
-   - Built-in 2026 model cost catalog (`gemini-3.1-flash-lite`, `gemini-3.8-flash`, `gpt-4o-mini`, `gpt-4o`, `claude-3.7-sonnet`).
-   - Adjust target gross margin % → computes exact customer rate per 1M input/output tokens, credits per 1K tokens, and profit per pack.
-3. **Drop-In Integration for Any External Website (CORS-Enabled):**
-   - **1-Line Embed Widget:** `<script src="https://railkit-125289539446.asia-south1.run.app/api/embed.js" data-project="your-slug" data-user="user_123"></script>`
-   - **White-Labeled Hosted Checkout Page (`/p/[slug]`):** Branded with the onboarded website's favicon, domain, region switcher (US USD / EU EUR / India INR+PPP), transparent token-per-pack breakdown, and India RBI/FEMA export-compliant Stripe Checkout.
-   - **Public Metering API (`POST /api/v1/meter`):** Authenticates via `x-api-key: rk_proj_...`, values `{ modelId, inputTokens, outputTokens }` in `<5ms`, deducts prepaid credits (or returns **HTTP `402 Payment Required`** with an instant `topupUrl`), and emits idempotent **`stripe.billing.meterEvents.create`** calls.
-4. **Full Stripe Billing Lifecycle:**
-   - **Stripe Credit Grants**, **Flexible Metered Subscriptions**, **Upcoming Invoice Previews (`invoices.createPreview`)**, **30-Day Test Clock Advancement (`testHelpers.testClocks.advance`)**, and **Stripe Customer Portal**.
-
----
-
-## Quick API Example (Any Website Backend)
-
-```bash
-curl -X POST https://railkit-125289539446.asia-south1.run.app/api/v1/meter \
-  -H "Content-Type: application/json" \
-  -H "x-api-key: rk_proj_your_key" \
-  -d '{
-    "userId": "user_123",
-    "modelId": "gemini-3.1-flash-lite",
-    "inputTokens": 25000,
-    "outputTokens": 4000
-  }'
+```
+your app ──► RailKit gateway / meter API ──► Gemini or OpenAI (your key)
+                 │  tokens used × your price per 1M × 1/(1 − margin) ÷ credit price
+                 ├─► deduct credits (402 + top-up link when empty)
+                 └─► Stripe Billing meter event (usage beyond credits → invoice)
 ```
 
-## Local Development
+* **Pricing is yours.** You set the cost per 1M input/output tokens for each model (pre-filled from list prices), what a credit is worth, the three pack prices and the target margin. A model you haven't priced is refused before any provider call, so nothing goes unbilled.
+* **Live exchange rates.** EUR, GBP and INR prices are converted from USD at the European Central Bank's daily reference rate. On the dashboard's **Pricing** tab, **Update to today's rates** creates new Stripe prices at today's rate and archives the old ones; existing subscriptions keep working.
+* **Purchasing-power pricing.** Buyers in India get a configurable discount through a Stripe promotion code.
+
+## Stripe features used
+
+| Stripe feature | What RailKit uses it for |
+| --- | --- |
+| Billing Meters + meter events | Every metered request is a meter event (idempotent per request) |
+| Products, Prices with `currency_options` | One price per pack in four currencies; metered price at a fractional cent per credit |
+| Checkout | Pack purchases in the buyer's currency |
+| Credit Grants | Paid credits applied to metered usage, worth exactly the pack's value |
+| Subscriptions (flexible billing mode) | Metered subscription so usage beyond credits is invoiced |
+| Invoices: `createPreview`, finalize | Upcoming-invoice preview and month-end invoices |
+| Test Clocks | Advance a customer a billing period in the dashboard |
+| Customer Portal | Users manage payment methods and invoices |
+| Coupons + Promotion Codes | Purchasing-power discount by region |
+| Billing Alerts | Usage threshold alert per website |
+| Webhooks (signed) | `checkout.session.completed` fulfilment and refund revocation |
+
+## Integrate
+
+```html
+<!-- Balance pill + buy-credits sheet on your site -->
+<script src="https://railkit-125289539446.asia-south1.run.app/api/embed.js"
+        data-project="your-site" data-user="user_123"></script>
+```
+
+```bash
+# Meter usage from your backend (or route model calls through /api/gateway/*)
+curl -X POST https://railkit-125289539446.asia-south1.run.app/api/v1/meter \
+  -H "x-api-key: rk_proj_..." -H "Content-Type: application/json" \
+  -d '{"userId":"user_123","modelId":"gemini-3.1-flash-lite","inputTokens":25000,"outputTokens":4000}'
+```
+
+Drop-in gateways (OpenAI-compatible `/api/gateway/openai/chat/completions` and `/api/gateway/gemini`) meter automatically. Full reference: [`/docs`](https://railkit-125289539446.asia-south1.run.app/docs).
+
+## Run locally
 
 ```bash
 npm install
-cp .env.local.example .env.local
-# Add STRIPE_SECRET_KEY (sk_test_...) and optional GEMINI_API_KEY
+cp .env.local.example .env.local   # add STRIPE_SECRET_KEY (sk_test_...) and GEMINI_API_KEY
 npm run dev
 ```
+
+| Variable | Purpose |
+| --- | --- |
+| `STRIPE_SECRET_KEY` | Stripe sandbox secret key (required) |
+| `STRIPE_WEBHOOK_SECRET` | Signing secret for `/api/webhooks/stripe`; unsigned events are rejected |
+| `GEMINI_API_KEY`, `OPENAI_API_KEY` | Model keys for the gateways and PixelMint |
+| `RAILKIT_ADMIN_TOKEN` | Operator access (`/?admin=<token>`) and session signing |
+| `DATA_DIR` | Where the JSON store lives (a Cloud Storage mount on Cloud Run) |
+
+Deployed on Google Cloud Run (`asia-south1`); see the [Dockerfile](./Dockerfile). More background is in [PROPOSAL.md](./PROPOSAL.md) and [ARCHITECTURE_AND_ANALYSIS.md](./ARCHITECTURE_AND_ANALYSIS.md).

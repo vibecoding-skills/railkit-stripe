@@ -1,14 +1,6 @@
-import crypto from "crypto";
 import { NextResponse } from "next/server";
+import { fulfillCheckoutSession } from "@/lib/fulfill";
 import { getStripe, isStripeConfigured } from "@/lib/stripe";
-import {
-  getCustomerById,
-  getProjectById,
-  isSessionProcessed,
-  markSessionProcessed,
-  upsertCustomer,
-} from "@/lib/store";
-import { creditsToMinor, paymentToUsd, projectRates } from "@/lib/fx";
 
 export const dynamic = "force-dynamic";
 
@@ -46,154 +38,34 @@ export async function GET(req: Request) {
       );
     }
 
-    const projectId = session.metadata?.railkit_project_id || "";
-    const localCustomerId = session.metadata?.railkit_customer_id || "";
-    const stripeCustomerId =
-      typeof session.customer === "string"
-        ? session.customer
-        : session.customer?.id || "";
-
-    const project = getProjectById(projectId);
-    const customer =
-      getCustomerById(localCustomerId) || getCustomerById(stripeCustomerId);
-
-    if (!project || !customer) {
+    const r = await fulfillCheckoutSession(session);
+    if (r.status === "not_found") {
       return NextResponse.json(
         { error: "Project or customer record not found for checkout session." },
         { status: 404 }
       );
     }
-
-    const packId = session.metadata?.railkit_pack_id || "";
-    const pack =
-      project.packs.find((p) => p.id === packId) ?? project.packs[0];
-    const creditsToGrant =
-      Number(session.metadata?.railkit_credits) || pack?.credits || 10000;
-
-    // Idempotency guard
-    if (isSessionProcessed(session.id)) {
+    if (r.status === "already") {
       return NextResponse.json({
         verified: true,
         alreadyFulfilled: true,
-        projectSlug: project.slug,
-        packName: pack?.name ?? "Credit Pack",
-        creditsGrantedNow: creditsToGrant,
-        customer,
+        projectSlug: r.project.slug,
+        packName: r.packName,
+        creditsGrantedNow: r.credits,
+        customer: r.customer,
       });
     }
-
-    const currency = (
-      session.currency ||
-      customer.currency ||
-      "usd"
-    ).toLowerCase();
-    const amountPaidMajor = (session.amount_total || 0) / 100;
-    const rates = projectRates(project);
-    const paidUsd = await paymentToUsd(amountPaidMajor, currency, rates);
-
-    // 1. Issue Stripe Paid Credit Grant towards metered usage
-    // Credit grant worth exactly the credits bought, in the customer's currency,
-    // at the same rates as this website's metered price.
-    const grantMinorValue = creditsToMinor(creditsToGrant, project.creditPriceUsd, currency, rates);
-
-    let creditGrantId: string | null = null;
-    try {
-      const grant = await stripe.billing.creditGrants.create({
-        customer: customer.stripeCustomerId,
-        name: `${project.name} — ${pack?.name ?? "Credit Pack"} (${creditsToGrant.toLocaleString()} ${project.creditUnitName})`,
-        category: "paid",
-        priority: 20,
-        amount: {
-          type: "monetary",
-          monetary: {
-            value: grantMinorValue,
-            currency,
-          },
-        },
-        applicability_config: {
-          scope: {
-            price_type: "metered",
-          },
-        },
-      });
-      creditGrantId = grant.id;
-    } catch {
-      // Non-fatal if sandbox rejects grant currency mismatch
-    }
-
-    // 2. Ensure customer has an active metered subscription on the project's meter
-    let subscriptionId = customer.subscriptionId;
-    if (!subscriptionId) {
-      try {
-        const sub = await stripe.subscriptions.create({
-          customer: customer.stripeCustomerId,
-          currency,
-          items: [{ price: project.stripe.meteredPriceId }],
-          billing_mode: { type: "flexible" },
-          metadata: {
-            railkit_project_id: project.id,
-            railkit_project_slug: project.slug,
-            railkit_external_user_id: customer.externalUserId,
-          },
-        });
-        subscriptionId = sub.id;
-      } catch {
-        try {
-          const sub = await stripe.subscriptions.create({
-            customer: customer.stripeCustomerId,
-            currency,
-            items: [{ price: project.stripe.meteredPriceId }],
-            metadata: {
-              railkit_project_id: project.id,
-              railkit_project_slug: project.slug,
-              railkit_external_user_id: customer.externalUserId,
-            },
-          });
-          subscriptionId = sub.id;
-        } catch {
-          // Graceful fallback
-        }
-      }
-    }
-
-    // 3. Ensure cryptographic rk_live_... license key is minted
-    if (!customer.licenseKey || !customer.licenseKey.startsWith("rk_live_")) {
-      customer.licenseKey = `rk_live_${crypto.randomBytes(14).toString("hex")}`;
-    }
-
-    try {
-      await stripe.customers.update(customer.stripeCustomerId, {
-        metadata: {
-          railkit_project_id: project.id,
-          railkit_project_slug: project.slug,
-          railkit_external_user_id: customer.externalUserId,
-          railkit_license_key: customer.licenseKey,
-          export_guardrails: "active",
-        },
-      });
-    } catch {
-      // Non-fatal
-    }
-
-    customer.subscriptionId = subscriptionId;
-    customer.creditsGranted += creditsToGrant;
-    customer.totalPaidUsd = Number((customer.totalPaidUsd + paidUsd).toFixed(2));
-    customer.status = "active";
-
-    upsertCustomer(customer);
-    markSessionProcessed(session.id);
-
     return NextResponse.json({
       verified: true,
       alreadyFulfilled: false,
-      projectSlug: project.slug,
-      packName: pack?.name ?? "Credit Pack",
-      creditsGrantedNow: creditsToGrant,
-      amountPaid: amountPaidMajor,
-      currency: currency.toUpperCase(),
-      creditGrantId,
-      subscriptionId,
-      customer,
+      projectSlug: r.project.slug,
+      packName: r.packName,
+      creditsGrantedNow: r.credits,
+      amountPaid: r.amountPaid,
+      currency: r.currency,
+      creditGrantId: r.creditGrantId,
+      subscriptionId: r.subscriptionId,
+      customer: r.customer,
     });
   } catch (err) {
     const message =

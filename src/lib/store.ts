@@ -181,6 +181,18 @@ export function upsertCustomer(customer: ProjectCustomer): ProjectCustomer {
   return customer;
 }
 
+export function updateCustomer(
+  id: string,
+  updater: (c: ProjectCustomer) => ProjectCustomer
+): ProjectCustomer | null {
+  const store = readStore();
+  const idx = store.customers.findIndex((c) => c.id === id);
+  if (idx < 0) return null;
+  store.customers[idx] = updater(store.customers[idx]);
+  writeStore(store);
+  return store.customers[idx];
+}
+
 export function getCustomerById(idOrStripeId: string): ProjectCustomer | null {
   const store = readStore();
   return (
@@ -226,12 +238,30 @@ export function isSessionProcessed(sessionId: string): boolean {
   return readStore().processedSessions.includes(sessionId);
 }
 
+/** Atomically mark a Checkout Session as being fulfilled. False if it already was. */
+export function claimSession(sessionId: string): boolean {
+  const store = readStore();
+  if (store.processedSessions.includes(sessionId)) return false;
+  store.processedSessions.push(sessionId);
+  if (store.processedSessions.length > 20000) {
+    store.processedSessions = store.processedSessions.slice(-20000);
+  }
+  writeStore(store);
+  return true;
+}
+
+export function releaseSession(sessionId: string): void {
+  const store = readStore();
+  store.processedSessions = store.processedSessions.filter((id) => id !== sessionId);
+  writeStore(store);
+}
+
 export function markSessionProcessed(sessionId: string): void {
   const store = readStore();
   if (!store.processedSessions.includes(sessionId)) {
     store.processedSessions.push(sessionId);
-    if (store.processedSessions.length > 500) {
-      store.processedSessions = store.processedSessions.slice(-500);
+    if (store.processedSessions.length > 20000) {
+      store.processedSessions = store.processedSessions.slice(-20000);
     }
     writeStore(store);
   }

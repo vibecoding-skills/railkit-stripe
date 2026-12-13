@@ -1,3 +1,4 @@
+import { allowedReturnUrl } from "@/lib/returnUrl";
 import crypto from "crypto";
 import { corsJson, corsOptions } from "@/lib/cors";
 import { getAppUrl, getStripe, isStripeConfigured } from "@/lib/stripe";
@@ -178,7 +179,7 @@ export async function POST(req: Request) {
     // Payment always lands on RailKit's receipt page (which verifies the session
     // and grants credits); it then offers a link back to the customer's site.
     const returnTo =
-      body.returnUrl && /^https?:\/\//i.test(body.returnUrl) ? body.returnUrl : "";
+      allowedReturnUrl(body.returnUrl, project.domain, new URL(appUrl).hostname) ?? "";
     const receiptUrl = `${appUrl}/p/${encodeURIComponent(project.slug)}?${
       returnTo ? `return=${encodeURIComponent(returnTo)}&` : ""
     }`;

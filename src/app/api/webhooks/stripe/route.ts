@@ -1,15 +1,8 @@
 import { NextResponse } from "next/server";
 import type Stripe from "stripe";
+import { fulfillCheckoutSession } from "@/lib/fulfill";
 import { getStripe, isStripeConfigured } from "@/lib/stripe";
-import {
-  getCustomerById,
-  getProjectById,
-  isSessionProcessed,
-  markSessionProcessed,
-  revokeCustomerByStripeId,
-  upsertCustomer,
-} from "@/lib/store";
-import { paymentToUsd, projectRates } from "@/lib/fx";
+import { revokeCustomerByStripeId } from "@/lib/store";
 
 export async function POST(req: Request) {
   if (!isStripeConfigured()) {
@@ -25,12 +18,18 @@ export async function POST(req: Request) {
     const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET?.trim();
     const stripe = getStripe();
 
+    // Only signed events from Stripe are accepted.
+    if (!webhookSecret) {
+      return NextResponse.json({ error: "Webhook signing secret is not configured." }, { status: 503 });
+    }
+    if (!signature) {
+      return NextResponse.json({ error: "Missing Stripe-Signature header." }, { status: 400 });
+    }
     let event: Stripe.Event;
-
-    if (webhookSecret && signature) {
+    try {
       event = stripe.webhooks.constructEvent(rawBody, signature, webhookSecret);
-    } else {
-      event = JSON.parse(rawBody) as Stripe.Event;
+    } catch {
+      return NextResponse.json({ error: "Invalid signature." }, { status: 400 });
     }
 
     switch (event.type) {
@@ -45,38 +44,11 @@ export async function POST(req: Request) {
         }
         break;
       }
-      case "checkout.session.completed": {
+      case "checkout.session.completed":
+      case "checkout.session.async_payment_succeeded": {
         const session = event.data.object as Stripe.Checkout.Session;
-        if (
-          session.payment_status === "paid" &&
-          !isSessionProcessed(session.id)
-        ) {
-          const projectId = session.metadata?.railkit_project_id || "";
-          const localCustomerId = session.metadata?.railkit_customer_id || "";
-          const stripeCustomerId =
-            typeof session.customer === "string"
-              ? session.customer
-              : session.customer?.id || "";
-          const project = getProjectById(projectId);
-          const customer =
-            getCustomerById(localCustomerId) ||
-            getCustomerById(stripeCustomerId);
-
-          if (project && customer) {
-            const credits = Number(session.metadata?.railkit_credits);
-            if (!(credits > 0)) break;
-            const currency = (session.currency || "usd").toLowerCase();
-            const amountMajor = (session.amount_total || 0) / 100;
-            const paidUsd = await paymentToUsd(amountMajor, currency, projectRates(project));
-
-            customer.creditsGranted += credits;
-            customer.totalPaidUsd = Number(
-              (customer.totalPaidUsd + paidUsd).toFixed(2)
-            );
-            customer.status = "active";
-            upsertCustomer(customer);
-            markSessionProcessed(session.id);
-          }
+        if (session.payment_status === "paid") {
+          await fulfillCheckoutSession(session);
         }
         break;
       }

@@ -1,11 +1,21 @@
 import { PricingForm } from "@/components/dashboard/PricingForm";
 import { Card, CardHeader } from "@/components/ui/primitives";
+import { RepriceButton } from "@/components/dashboard/RepriceButton";
 import { loadSite } from "@/lib/dashboardData";
+import { getUsdRates, projectRates } from "@/lib/fx";
+import { fxDriftPercent } from "@/lib/reprice";
 
 export default async function PricingPage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
   const { site } = await loadSite(slug);
   const p = site.project;
+  const live = await getUsdRates().catch(() => null);
+  let drift: number | null = null;
+  try {
+    if (live) drift = fxDriftPercent(projectRates(p), live.rates);
+  } catch {
+    drift = null;
+  }
   const inr = (n: number) => Math.round(n * (1 - p.geoPppDiscountPercent / 100));
   return (
     <div className="space-y-6">
@@ -50,6 +60,12 @@ export default async function PricingPage({ params }: { params: Promise<{ slug: 
             </tbody>
           </table>
         </div>
+        <RepriceButton
+          slug={slug}
+          pricedAt={p.fx?.date ?? null}
+          liveDate={live?.date ?? null}
+          driftPercent={drift}
+        />
       </Card>
     </div>
   );

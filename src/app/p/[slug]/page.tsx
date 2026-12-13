@@ -1,3 +1,4 @@
+import { allowedReturnUrl } from "@/lib/returnUrl";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { headers } from "next/headers";
@@ -39,22 +40,7 @@ function getSafeReturnUrl(
   project: Pick<Project, "domain">,
   railkitHost: string
 ): string | null {
-  if (!raw) return null;
-  let url: URL;
-  try {
-    url = new URL(raw);
-  } catch {
-    return null;
-  }
-  if (url.protocol !== "http:" && url.protocol !== "https:") return null;
-  const hostname = url.hostname.toLowerCase();
-  const domain = project.domain.trim().toLowerCase();
-  const allowed =
-    (domain !== "" && (hostname === domain || hostname.endsWith(`.${domain}`))) ||
-    (railkitHost !== "" && hostname === railkitHost) ||
-    hostname === "localhost" ||
-    hostname === "127.0.0.1";
-  return allowed ? url.toString() : null;
+  return allowedReturnUrl(raw, project.domain, railkitHost);
 }
 
 function hostnameFromHostHeader(host: string): string {
