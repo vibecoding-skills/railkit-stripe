@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
 import { fulfillCheckoutSession } from "@/lib/fulfill";
 import { getStripe, isStripeConfigured, stripeFor } from "@/lib/stripe";
-import { getProjectBySlug } from "@/lib/store";
+import { getCustomerById, getProjectById, getProjectBySlug } from "@/lib/store";
+import { grantPlanInvoice } from "@/lib/plans";
+import { fromMinor } from "@/lib/currency";
 
 export const dynamic = "force-dynamic";
 
@@ -37,6 +39,30 @@ export async function GET(req: Request) {
       );
     }
 
+    if (session.mode === "subscription") {
+      const plan = (() => {
+        const p = getProjectById(session.metadata?.railkit_project_id || "");
+        return { project: p, plan: p?.plans?.find((x) => x.id === session.metadata?.railkit_plan_id) };
+      })();
+      if (session.invoice) {
+        const inv = await stripe.invoices.retrieve(typeof session.invoice === "string" ? session.invoice : session.invoice.id!);
+        await grantPlanInvoice(stripe, inv);
+      }
+      const cust = getCustomerById(session.metadata?.railkit_customer_id || "");
+      if (!plan.project || !plan.plan || !cust) {
+        return NextResponse.json({ error: "Plan or customer not found for this checkout." }, { status: 404 });
+      }
+      return NextResponse.json({
+        verified: true,
+        alreadyFulfilled: false,
+        projectSlug: plan.project.slug,
+        packName: `${plan.plan.name} plan`,
+        creditsGrantedNow: plan.plan.monthlyCredits,
+        amountPaid: fromMinor(session.amount_total || 0, session.currency || "usd"),
+        currency: (session.currency || "usd").toUpperCase(),
+        customer: cust,
+      });
+    }
     const r = await fulfillCheckoutSession(session);
     if (r.status === "not_found") {
       return NextResponse.json(

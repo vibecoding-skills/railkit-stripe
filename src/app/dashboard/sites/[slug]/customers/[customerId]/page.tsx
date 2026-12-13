@@ -59,7 +59,7 @@ export default async function CustomerPage({
         <Stat label="Balance" value={num(c.remaining)} hint={site.project.creditUnitName} />
         <Stat label="Purchased" value={num(c.creditsGranted)} hint={`${usd(c.totalPaidUsd)} paid`} />
         <Stat label="Used" value={num(c.creditsUsed)} hint={`${usd(c.totalBilledUsd)} of usage`} />
-        <Stat label="Currency" value={c.currency.toUpperCase()} hint={`Customer since ${timeAgo(c.createdAt)}`} />
+        <Stat label="Currency" value={c.currency.toUpperCase()} hint={c.plan?.status === "active" ? `${c.plan.name} plan · renews ${new Date(c.plan.currentPeriodEnd).toLocaleDateString("en-US", { month: "short", day: "numeric" })}` : `Customer since ${timeAgo(c.createdAt)}`} />
       </div>
 
       <CustomerBilling

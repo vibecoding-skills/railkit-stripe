@@ -27,6 +27,8 @@ export async function POST(req: Request) {
       returnUrl?: string;
       /** Opt in to buying this pack again automatically when the balance drops below this many credits. */
       autoTopUpBelow?: number;
+      /** Subscribe to a monthly plan instead of buying a pack. */
+      planId?: string;
     };
 
     const project = getProjectBySlug((body.projectSlug || "").trim());
@@ -147,6 +149,48 @@ export async function POST(req: Request) {
       ...(region ? { railkit_region: region.id } : {}),
       ...(wantsAutoTopUp ? { railkit_auto_topup_below: String(autoTopUpBelow) } : {}),
     };
+
+    const plan = body.planId ? project.plans?.find((p) => p.id === body.planId && p.active) : undefined;
+    if (body.planId && !plan) {
+      return corsJson({ error: "That plan isn't available." }, { status: 400 });
+    }
+    if (plan) {
+      if (customer.plan?.status === "active" && Date.parse(customer.plan.currentPeriodEnd) > Date.now()) {
+        return corsJson({ error: `You're already on the ${customer.plan.name} plan.` }, { status: 409 });
+      }
+      const planMeta = {
+        railkit_project_id: project.id,
+        railkit_project_slug: project.slug,
+        railkit_customer_id: customer.id,
+        railkit_plan_id: plan.id,
+        railkit_country: q.country ?? "",
+        railkit_discount_percent: String(region?.percentOff ?? 0),
+      };
+      const subSession = await stripe.checkout.sessions.create({
+        mode: "subscription",
+        customer: customer.stripeCustomerId,
+        customer_update: { name: "auto", address: "auto" },
+        billing_address_collection: "required",
+        currency,
+        line_items: [{ price: plan.stripePriceId, quantity: 1 }],
+        ...(promotionCode ? { discounts: [{ promotion_code: promotionCode }] } : {}),
+        subscription_data: {
+          description: `${project.name} — ${plan.name} plan (${plan.monthlyCredits.toLocaleString()} ${project.creditUnitName} a month), AI software service from ${project.domain}`,
+          metadata: planMeta,
+        },
+        metadata: planMeta,
+        success_url: `${receiptUrl}session_id={CHECKOUT_SESSION_ID}`,
+        cancel_url: returnTo || `${receiptUrl}canceled=1&user=${encodeURIComponent(externalUserId)}`,
+      });
+      return corsJson({
+        url: subSession.url,
+        sessionId: subSession.id,
+        customerId: customer.id,
+        stripeCustomerId: customer.stripeCustomerId,
+        currency,
+        plan: plan.name,
+      });
+    }
 
     // Stripe Tax is not available to India-based accounts, so it stays off.
     const session = await stripe.checkout.sessions.create({

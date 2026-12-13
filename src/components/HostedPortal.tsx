@@ -219,9 +219,12 @@ export default function HostedPortal({
   const [copied, setCopied] = useState(false);
 
   const creditUnit = project.creditUnitName || "credits";
+  const selectedPlan = priceQuote?.plans?.find((p) => p.id === selectedPackId) ?? null;
   const selectedPack = project.packs.find((p) => p.id === selectedPackId) ?? project.packs[0];
   const selectedPrice = selectedPack
-    ? packPrice(selectedPack, priceQuote)
+    ? selectedPlan
+      ? { amount: selectedPlan.finalAmount, currency: selectedPlan.currency.toUpperCase() }
+      : packPrice(selectedPack, priceQuote)
     : null;
   const emailRequired = !userId;
 
@@ -336,6 +339,7 @@ export default function HostedPortal({
         body: JSON.stringify({
           projectSlug: project.slug,
           packId: selectedPack.id,
+          planId: selectedPlan?.id,
           country,
           currency: priceQuote?.currency,
           autoTopUpBelow:
@@ -589,6 +593,47 @@ export default function HostedPortal({
                     ))}
                 </select>
               </div>
+
+              {/* Plans */}
+              {(priceQuote?.plans?.length ?? 0) > 0 && (
+                <fieldset className="mt-6">
+                  <legend className="text-sm font-medium text-slate-900">Monthly plans</legend>
+                  <div className="mt-2 space-y-2">
+                    {priceQuote!.plans.map((pl) => (
+                      <label
+                        key={pl.id}
+                        className="flex cursor-pointer items-center gap-3 rounded-xl border border-slate-200 px-4 py-3.5 transition hover:border-slate-300 has-[input:checked]:border-indigo-600 has-[input:checked]:bg-indigo-50/40 has-[input:checked]:ring-1 has-[input:checked]:ring-indigo-600"
+                      >
+                        <input
+                          type="radio"
+                          name="pack"
+                          value={pl.id}
+                          checked={selectedPackId === pl.id}
+                          onChange={() => setSelectedPackId(pl.id)}
+                          className="h-4 w-4 shrink-0 accent-indigo-600"
+                        />
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-sm font-semibold text-slate-900">{pl.name}</span>
+                          <span className="block text-sm text-slate-600 tabular-nums">
+                            {formatCredits(pl.monthlyCredits)} {creditUnit} every month
+                          </span>
+                        </span>
+                        <span className="shrink-0 text-right">
+                          <span className="block text-base font-semibold tabular-nums">
+                            {formatMoney(pl.finalAmount, pl.currency)}
+                            <span className="text-xs font-normal text-slate-500">/mo</span>
+                          </span>
+                          {pl.finalAmount < pl.amount && (
+                            <span className="block text-xs text-slate-400 line-through tabular-nums">
+                              {formatMoney(pl.amount, pl.currency)}
+                            </span>
+                          )}
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+              )}
 
               {/* Packs */}
               <fieldset className="mt-6">

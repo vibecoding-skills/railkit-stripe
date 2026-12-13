@@ -5,6 +5,7 @@ import { RegionalPricingForm } from "@/components/dashboard/RegionalPricingForm"
 import { offeredCurrencies, packAmount, projectCurrencies, projectRegions } from "@/lib/pricing";
 import { BuyerControlsForm } from "@/components/dashboard/BuyerControlsForm";
 import { TrialForm } from "@/components/dashboard/TrialForm";
+import { PlansForm } from "@/components/dashboard/PlansForm";
 import { SyncPricesButton } from "@/components/dashboard/SyncPricesButton";
 import { loadSite } from "@/lib/dashboardData";
 import { getUsdRates, projectRates } from "@/lib/fx";
@@ -97,6 +98,25 @@ export default async function PricingPage({ params }: { params: Promise<{ slug: 
           liveDate={live?.date ?? null}
           driftPercent={drift}
           missingCurrencies={currencies.length < 11}
+        />
+      </Card>
+      <Card>
+        <CardHeader
+          title="Monthly plans"
+          description="Subscriptions that include credits every month, billed by Stripe in the buyer's currency."
+        />
+        <PlansForm
+          slug={slug}
+          unit={p.creditUnitName}
+          plans={(p.plans ?? []).map((pl) => ({
+            id: pl.id,
+            name: pl.name,
+            priceUsd: pl.priceUsd,
+            monthlyCredits: pl.monthlyCredits,
+            stripePriceId: pl.stripePriceId,
+            active: pl.active,
+            subscribers: site.customerList.filter((c) => c.plan?.planId === pl.id && c.plan.status === "active").length,
+          }))}
         />
       </Card>
       <Card>

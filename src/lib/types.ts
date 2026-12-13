@@ -43,6 +43,19 @@ export interface CreditPack {
   stripePriceId?: string;
 }
 
+/** A monthly subscription that includes credits each period. */
+export interface Plan {
+  id: string;
+  name: string;
+  priceUsd: number;
+  monthlyCredits: number;
+  /** Price in each currency (major units). */
+  prices: Record<string, number>;
+  stripePriceId: string;
+  active: boolean;
+  createdAt: string;
+}
+
 /** A purchasing-power discount for buyers in a group of countries. */
 export interface RegionalPrice {
   id: string;
@@ -87,7 +100,7 @@ export interface RiskFlag {
 
 /** Free or bonus credits that expire (trial, goodwill). Used before paid credits. */
 export interface PromoGrant {
-  source: "trial" | "bonus";
+  source: "trial" | "bonus" | "plan";
   credits: number;
   /** How many of these credits have been spent. */
   used: number;
@@ -187,6 +200,8 @@ export interface Project {
   stripe: ProjectStripeResources;
   /** Purchasing-power discounts by country group. Defaults apply when unset. */
   regionalPricing?: RegionalPrice[];
+  /** Monthly plans with included credits. */
+  plans?: Plan[];
   /** Where RailKit sends signed events for this website. */
   ownerWebhook?: {
     url: string;
@@ -235,6 +250,14 @@ export interface ProjectCustomer {
   country?: string;
   currency: string;
   autoTopUp?: AutoTopUp;
+  /** The buyer's monthly plan, if subscribed. */
+  plan?: {
+    planId: string;
+    name: string;
+    status: "active" | "canceled";
+    currentPeriodEnd: string;
+    subscriptionId?: string;
+  };
   /** Most credits this user may spend per calendar month (set by the website's server). */
   monthlyBudgetCredits?: number;
   /** Last balance.low webhook for this user. */

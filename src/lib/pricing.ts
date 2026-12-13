@@ -77,6 +77,7 @@ export interface PriceQuote {
   /** Saved-card top-ups aren't offered on INR: Indian cards need an RBI e-mandate. */
   autoTopUpAvailable: boolean;
   packs: PackQuote[];
+  plans: Array<{ id: string; name: string; monthlyCredits: number; currency: string; amount: number; finalAmount: number }>;
 }
 
 /** What a buyer in `country` pays, optionally in a currency they picked. */
@@ -104,6 +105,14 @@ export function quote(project: Project, countryRaw?: string | null, currencyRaw?
     region: region ? { name: region.name, percentOff: region.percentOff } : null,
     autoTopUpAvailable: currency !== "inr" && country !== "IN",
     packs,
+    plans: (project.plans ?? [])
+      .filter((p) => p.active)
+      .map((p) => {
+        const amount = p.prices[currency] ?? p.priceUsd;
+        const cur = p.prices[currency] != null ? currency : "usd";
+        const finalAmount = Number((amount * (1 - pct / 100)).toFixed(cur === "jpy" ? 0 : 2));
+        return { id: p.id, name: p.name, monthlyCredits: p.monthlyCredits, currency: cur, amount, finalAmount };
+      }),
   };
 }
 

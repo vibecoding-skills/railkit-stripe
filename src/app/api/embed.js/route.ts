@@ -129,17 +129,17 @@ export async function GET(req: Request) {
     return p ? Math.max(1, Math.round(p.credits * 0.1)) : 0;
   }
 
-  function startCheckout(packId){
+  function startCheckout(packId, planId){
     if (!state.userId && !/^[^ @]+@[^ @]+[.][^ @]+$/.test(state.email || '')) {
       state.error = 'Enter your email so we can add the credits to your account.'; render();
       var input = root.querySelector('#rk-email'); if (input) input.focus();
       return;
     }
-    state.checkingOut = packId; state.error = null; render();
+    state.checkingOut = planId || packId; state.error = null; render();
     fetch(apiBase + '/api/v1/checkout', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        projectSlug: projectSlug, packId: packId, country: state.country, currency: state.currency,
+        projectSlug: projectSlug, packId: packId, planId: planId || undefined, country: state.country, currency: state.currency,
         autoTopUpBelow: state.autoTopUp ? topUpThreshold(packId) : undefined,
         userId: state.userId || state.email, email: state.email || undefined,
         returnUrl: window.location.href.split('#')[0]
@@ -205,6 +205,18 @@ export async function GET(req: Request) {
       if (!proj) {
         html += '<div style="padding:20px 0;text-align:center;font-size:13px;color:#64748b;">Loading…</div>';
       } else {
+        var pl = (pricing && pricing.plans) || [];
+        if (pl.length) {
+          html += '<div style="font-size:12px;font-weight:600;color:#334155;margin:2px 0 6px;">Monthly plans</div>';
+          pl.forEach(function(p){
+            var busyP = state.checkingOut === p.id;
+            html += '<button data-plan="' + esc(p.id) + '"' + (state.checkingOut ? ' disabled' : '') + ' style="width:100%;display:flex;align-items:center;justify-content:space-between;gap:12px;text-align:left;background:#eef2ff;border:1px solid #c7d2fe;border-radius:12px;padding:12px 14px;margin-bottom:8px;cursor:pointer;color:#0f172a;">';
+            html += '<span><span style="display:block;font-size:14px;font-weight:600;">' + esc(p.name) + '</span>';
+            html += '<span style="display:block;font-size:12px;color:#4338ca;">' + Number(p.monthlyCredits).toLocaleString() + ' ' + esc(unit) + ' every month</span></span>';
+            html += '<span style="font-size:14px;font-weight:600;white-space:nowrap;">' + (busyP ? 'Redirecting…' : money(p.finalAmount, p.currency.toUpperCase()) + '/mo') + '</span></button>';
+          });
+          html += '<div style="font-size:12px;font-weight:600;color:#334155;margin:10px 0 6px;">One-time packs</div>';
+        }
         var qp = (pricing && pricing.packs) || [];
         qp.forEach(function(pack){
           var busy = state.checkingOut === pack.id;
@@ -250,6 +262,9 @@ export async function GET(req: Request) {
     if (cur) cur.onchange = function(){ state.currency = cur.value; fetchBalance(); };
     var at = root.querySelector('#rk-autotopup');
     if (at) at.onchange = function(){ state.autoTopUp = at.checked; };
+    Array.prototype.forEach.call(root.querySelectorAll('[data-plan]'), function(b){
+      b.onclick = function(){ var id = b.getAttribute('data-plan'); if (id) { state.checkingOut = id; startCheckout('', id); } };
+    });
     Array.prototype.forEach.call(root.querySelectorAll('[data-pack]'), function(b){
       b.onclick = function(){ var id = b.getAttribute('data-pack'); if (id) startCheckout(id); };
     });

@@ -1,7 +1,8 @@
 import type Stripe from "stripe";
 import { NextResponse } from "next/server";
 import { fulfillCheckoutSession } from "@/lib/fulfill";
-import { getCustomerById, revokeCustomerByStripeId } from "@/lib/store";
+import { grantPlanInvoice } from "@/lib/plans";
+import { getCustomerById, revokeCustomerByStripeId, updateCustomer } from "@/lib/store";
 
 /**
  * Verify a Stripe webhook and act on it. `secret` is the signing secret of the
@@ -43,7 +44,31 @@ export async function handleStripeWebhook(
         const session = event.data.object as Stripe.Checkout.Session;
         const projectId = session.metadata?.railkit_project_id;
         if (onlyProjectId && projectId !== onlyProjectId) break;
-        if (session.payment_status === "paid") await fulfillCheckoutSession(session);
+        if (session.mode === "subscription") {
+          if (session.invoice) {
+            const inv = await stripe.invoices.retrieve(typeof session.invoice === "string" ? session.invoice : session.invoice.id!);
+            await grantPlanInvoice(stripe, inv);
+          }
+        } else if (session.payment_status === "paid") {
+          await fulfillCheckoutSession(session);
+        }
+        break;
+      }
+      case "customer.subscription.deleted": {
+        const sub = event.data.object as Stripe.Subscription;
+        const cid = sub.metadata?.railkit_customer_id;
+        if (cid && (!onlyProjectId || sub.metadata?.railkit_project_id === onlyProjectId)) {
+          updateCustomer(cid, (c) =>
+            c.plan && c.plan.subscriptionId === sub.id ? { ...c, plan: { ...c.plan, status: "canceled" } } : c
+          );
+        }
+        break;
+      }
+      case "invoice.paid": {
+        const inv = event.data.object as Stripe.Invoice;
+        const pid = inv.parent?.subscription_details?.metadata?.railkit_project_id;
+        if (onlyProjectId && pid !== onlyProjectId) break;
+        await grantPlanInvoice(stripe, inv);
         break;
       }
       default:

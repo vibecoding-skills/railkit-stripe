@@ -8,6 +8,8 @@ export const WEBHOOK_EVENTS = [
   "checkout.session.completed",
   "checkout.session.async_payment_succeeded",
   "charge.refunded",
+  "invoice.paid",
+  "customer.subscription.deleted",
 ] as const;
 
 /**
