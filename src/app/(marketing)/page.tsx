@@ -12,12 +12,21 @@ import {
   Sparkles,
   Webhook,
 } from "lucide-react";
+import { HeroAnimation } from "@/components/marketing/HeroAnimation";
 import { ButtonLink } from "@/components/ui/primitives";
 import { getRequestOrigin } from "@/lib/origin";
 
 export const metadata = {
   title: { absolute: "Tokentill — Usage billing for AI products" },
 };
+
+const HERO_FACTS = [
+  { value: "11 currencies", label: "Live ECB rates" },
+  { value: "6 regional discounts", label: "Checked against card country" },
+  { value: "Before every call", label: "Balance checked" },
+  { value: "15+ Stripe APIs", label: "In your own account" },
+  { value: "Trials · packs · plans · auto top-up", label: "Ways to sell credits" },
+];
 
 const STEPS = [
   {
@@ -137,9 +146,13 @@ export default async function HomePage() {
         <div className="rk-grid-fade pointer-events-none absolute inset-0" aria-hidden="true" />
         <div className="relative mx-auto grid max-w-6xl items-center gap-14 px-5 pb-20 pt-16 md:pt-24 lg:grid-cols-[1.05fr_1fr]">
           <div>
-            <p className="inline-flex items-center gap-2 rounded-full border border-zinc-200 bg-white px-3 py-1 text-xs font-medium text-zinc-600">
-              <span className="h-1.5 w-1.5 rounded-full bg-indigo-500" aria-hidden="true" />
-              Built on Stripe Billing
+            <p className="inline-flex items-center gap-2 rounded-full border border-indigo-200 bg-white px-3 py-1 text-sm font-medium text-zinc-700 shadow-sm">
+              <span className="h-1.5 w-1.5 rounded-full bg-gradient-to-r from-indigo-600 to-violet-500" aria-hidden="true" />
+              When{" "}
+              <span className="bg-gradient-to-r from-indigo-600 to-violet-600 bg-clip-text font-semibold text-transparent">
+                tokenomics
+              </span>{" "}
+              meet Stripe
             </p>
             <h1 className="mt-5 text-4xl font-semibold tracking-tight text-zinc-900 sm:text-5xl sm:leading-[1.08]">
               Sell AI to the world, at the margin you choose.
@@ -159,33 +172,27 @@ export default async function HomePage() {
             </div>
           </div>
 
-          {/* How a request becomes revenue (illustration, no sample data) */}
-          <div className="relative" aria-hidden="true">
-            <div className="rounded-2xl border border-zinc-200 bg-white p-6 shadow-[0_30px_80px_-30px_rgba(24,24,27,0.35)]">
-              <div className="text-xs font-semibold uppercase tracking-wider text-zinc-400">Every request</div>
-              <ol className="mt-4 space-y-3">
-                {[
-                  ["Your user makes an AI request", "Balance checked first — no credits, no model call", "bg-zinc-900"],
-                  ["Tokens are counted", "From the provider's own usage data", "bg-indigo-600"],
-                  ["Credits are deducted", "Your model cost + your margin", "bg-indigo-500"],
-                  ["Usage reported to Stripe", "Billing Meter event on your account", "bg-violet-500"],
-                ].map(([t, d, c], i) => (
-                  <li key={t} className="flex items-start gap-3 rounded-xl border border-zinc-200 bg-zinc-50/60 p-3">
-                    <span className={`flex h-6 w-6 flex-none items-center justify-center rounded-full text-[11px] font-semibold text-white ${c}`}>
-                      {i + 1}
-                    </span>
-                    <span>
-                      <span className="block text-sm font-medium text-zinc-900">{t}</span>
-                      <span className="block text-xs text-zinc-500">{d}</span>
-                    </span>
-                  </li>
-                ))}
-              </ol>
-              <div className="mt-4 flex items-center justify-between rounded-xl bg-zinc-900 px-4 py-3 text-sm text-white">
-                <span>Out of credits?</span>
-                <span className="rounded-md bg-white/10 px-2 py-0.5 font-mono text-xs">HTTP 402 → Buy credits</span>
-              </div>
-            </div>
+          {/* How a request becomes revenue (animated illustration, values are illustrative) */}
+          <HeroAnimation />
+
+          {/* Product facts */}
+          <div className="lg:col-span-2">
+            <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+              {HERO_FACTS.map((f) => (
+                <div
+                  key={f.label}
+                  className="flex flex-col-reverse justify-end rounded-2xl border border-zinc-200 bg-white px-4 py-3 shadow-sm last:col-span-2 sm:last:col-span-1"
+                >
+                  <dt className="text-xs text-zinc-500">{f.label}</dt>
+                  <dd className="mt-0.5 text-base font-semibold tracking-tight text-zinc-900">{f.value}</dd>
+                </div>
+              ))}
+            </dl>
+            <p className="mt-3 text-xs leading-relaxed text-zinc-500">
+              Stripe APIs used: Billing Meters, meter events, Checkout, credit grants, subscriptions, invoices,
+              test clocks, promotion codes, PaymentIntents, Radar metadata, webhooks, billing alerts, customer
+              portal, products and prices.
+            </p>
           </div>
         </div>
       </section>

@@ -93,7 +93,7 @@ export function HowItWorks() {
       <Card>
         <CardHeader
           title="What runs in your Stripe account"
-          description="Tokentill sets these up in the connected account; you can see each one in the Stripe Dashboard."
+          description="The Stripe features Tokentill uses in the connected account."
         />
         <ul className="grid gap-3 p-5 sm:grid-cols-2 lg:grid-cols-3">
           {STRIPE_FEATURES.map((f) => (

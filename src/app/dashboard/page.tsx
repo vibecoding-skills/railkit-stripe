@@ -3,6 +3,7 @@ import { ArrowRight, Globe2, Plus } from "lucide-react";
 import { Badge, ButtonLink, Card, Dot } from "@/components/ui/primitives";
 import { listSitesForViewer, num, requireViewer, STATUS_LABEL, usd } from "@/lib/dashboardData";
 import { StartHere } from "@/components/dashboard/StartHere";
+import { HowItWorks } from "@/components/dashboard/HowItWorks";
 
 export default async function DashboardHome() {
   const viewer = await requireViewer();
@@ -105,6 +106,8 @@ export default async function DashboardHome() {
           })}
         </div>
       )}
+
+      <HowItWorks />
     </div>
   );
 }

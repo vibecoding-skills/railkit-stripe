@@ -20,3 +20,6 @@ yarn-debug.log*
 .DS_Store
 *.tsbuildinfo
 next-env.d.ts
+
+screenshots/
+judge-login.txt

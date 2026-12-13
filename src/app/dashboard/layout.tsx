@@ -2,6 +2,7 @@ import Link from "next/link";
 import { BookOpen } from "lucide-react";
 import { SideNav, type NavSite } from "@/components/dashboard/SideNav";
 import { SignOutButton } from "@/components/dashboard/SignOutButton";
+import { SetupAssistant } from "@/components/dashboard/SetupAssistant";
 import { Logo } from "@/components/ui/Logo";
 import { listSitesForViewer, requireViewer, STATUS_LABEL } from "@/lib/dashboardData";
 
@@ -52,6 +53,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
         </aside>
         <main className="min-w-0 flex-1 px-5 py-8 lg:px-10">{children}</main>
       </div>
+      <SetupAssistant />
     </div>
   );
 }
