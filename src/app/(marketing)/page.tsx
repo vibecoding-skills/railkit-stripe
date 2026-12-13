@@ -50,7 +50,7 @@ const FAQ = [
   },
   {
     q: "What does Tokentill cost?",
-    a: "Nothing during the beta. Standard Stripe processing fees apply to your users' payments.",
+    a: "Free until you bill $1,000 a month. After that, 1% of the AI revenue Tokentill bills (or 0.5% + $299/month at scale). Stripe's own processing fees are separate and go straight to Stripe.",
   },
 ];
 
@@ -75,6 +75,37 @@ function StepCard({
     </li>
   );
 }
+
+const PLANS = [
+  {
+    name: "Starter",
+    price: "Free",
+    sub: "up to $1,000 billed a month",
+    featured: false,
+    features: ["All billing features", "11 currencies, regional pricing", "Tokentill badge on the widget"],
+  },
+  {
+    name: "Growth",
+    price: "1%",
+    sub: "of billed revenue, no monthly fee",
+    featured: true,
+    features: ["No badge", "Auto top-up and abuse flags", "Owner webhooks", "Email support"],
+  },
+  {
+    name: "Scale",
+    price: "0.5% + $299",
+    sub: "per month, for $50k+ billed a month",
+    featured: false,
+    features: ["Everything in Growth", "Custom regions and limits", "Priority support and SLA"],
+  },
+  {
+    name: "Platforms",
+    price: "Custom",
+    sub: "marketplaces and Stripe Connect",
+    featured: false,
+    features: ["Many sellers, one integration", "Volume pricing", "Dedicated onboarding"],
+  },
+];
 
 export default async function HomePage() {
   const origin = await getRequestOrigin();
@@ -302,18 +333,50 @@ export default async function HomePage() {
         </div>
       </section>
 
-      {/* CTA (also the #pricing anchor) */}
+      {/* Pricing */}
       <section id="pricing" className="scroll-mt-20 border-t border-zinc-200 bg-zinc-50/60">
-        <div className="mx-auto flex max-w-6xl flex-col items-start justify-between gap-6 px-5 py-16 md:flex-row md:items-center">
-          <div>
-            <h2 className="text-2xl font-semibold tracking-tight text-zinc-900">
-              Start charging for your AI features today.
-            </h2>
-            <p className="mt-2 text-zinc-600">Free during beta. Set up a website in a few minutes.</p>
+        <div className="mx-auto max-w-6xl px-5 py-20">
+          <h2 className="text-3xl font-semibold tracking-tight text-zinc-900">Pricing</h2>
+          <p className="mt-3 max-w-2xl text-zinc-600">
+            Free until you earn. Then a small share of the AI revenue we bill, so we only grow when you do. Payments run
+            on your own Stripe account; Stripe&apos;s processing fees are separate.
+          </p>
+          <div className="mt-10 grid gap-5 md:grid-cols-2 lg:grid-cols-4">
+            {PLANS.map((p) => (
+              <div
+                key={p.name}
+                className={`flex flex-col rounded-2xl border bg-white p-6 ${
+                  p.featured ? "border-indigo-500 ring-1 ring-indigo-500" : "border-zinc-200"
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <h3 className="text-base font-semibold text-zinc-900">{p.name}</h3>
+                  {p.featured && (
+                    <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700">Most popular</span>
+                  )}
+                </div>
+                <p className="mt-4 text-3xl font-semibold tracking-tight text-zinc-900">{p.price}</p>
+                <p className="mt-1 text-sm text-zinc-500">{p.sub}</p>
+                <ul className="mt-6 space-y-2 text-sm text-zinc-700">
+                  {p.features.map((f) => (
+                    <li key={f} className="flex gap-2">
+                      <Check className="mt-0.5 h-4 w-4 flex-none text-indigo-600" aria-hidden="true" />
+                      {f}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
           </div>
-          <ButtonLink href="/login" size="lg">
-            Log in <ArrowRight className="h-4 w-4" />
-          </ButtonLink>
+          <p className="mt-6 text-sm text-zinc-500">
+            Example: an AI app billing $20,000 a month on Growth pays Tokentill $200 a month. No setup fee, no merchant-of-record
+            markup, and we never hold your money.
+          </p>
+          <div className="mt-8">
+            <ButtonLink href="/login" size="lg">
+              Log in <ArrowRight className="h-4 w-4" />
+            </ButtonLink>
+          </div>
         </div>
       </section>
     </>
