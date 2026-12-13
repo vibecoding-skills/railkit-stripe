@@ -2,6 +2,7 @@ import crypto from "crypto";
 import type Stripe from "stripe";
 import { creditsToMinor, paymentToUsd, projectRates } from "@/lib/fx";
 import { stripeFor } from "@/lib/stripe";
+import { assessPurchase, paymentFacts, type PaymentFacts } from "@/lib/risk";
 import {
   claimSession,
   getCustomerById,
@@ -116,14 +117,21 @@ export async function fulfillCheckoutSession(session: Stripe.Checkout.Session): 
       // Metadata is informational.
     }
 
+    // Card facts for abuse checks and auto top-up.
+    let facts: PaymentFacts | null = null;
+    try {
+      facts = await paymentFacts(stripe, session);
+    } catch {
+      facts = null;
+    }
+    const riskFlags = facts ? assessPurchase(found, session, facts) : [];
+
     // Auto top-up opt-in: keep the card saved at checkout for off-session charges.
     let autoTopUp: ProjectCustomer["autoTopUp"];
     const below = Number(session.metadata?.railkit_auto_topup_below) || 0;
-    if (below > 0 && session.payment_intent) {
+    if (below > 0 && facts?.paymentMethodId) {
       try {
-        const piId = typeof session.payment_intent === "string" ? session.payment_intent : session.payment_intent.id;
-        const pi = await stripe.paymentIntents.retrieve(piId);
-        const pm = typeof pi.payment_method === "string" ? pi.payment_method : pi.payment_method?.id;
+        const pm = facts.paymentMethodId;
         if (pm && session.amount_total) {
           autoTopUp = {
             enabled: true,
@@ -143,8 +151,12 @@ export async function fulfillCheckoutSession(session: Stripe.Checkout.Session): 
 
     // Apply to the latest record so usage metered during the awaits isn't lost.
     const customer = updateCustomer(found.id, (c) => ({
-      ...(autoTopUp ? { autoTopUp } : {}),
       ...c,
+      ...(autoTopUp ? { autoTopUp } : {}),
+      riskFlags: [...(c.riskFlags ?? []), ...riskFlags].slice(-20),
+      cardFingerprints: facts?.fingerprint
+        ? [...new Set([...(c.cardFingerprints ?? []), facts.fingerprint])].slice(-10)
+        : c.cardFingerprints,
       licenseKey,
       subscriptionId,
       creditsGranted: c.creditsGranted + credits,

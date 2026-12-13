@@ -5,8 +5,10 @@ import { canBill, getAppUrl, stripeFor } from "@/lib/stripe";
 import {
   appendUsageLog,
   atomicDeductCustomerCredits,
+  findProjectCustomer,
   getProjectByApiKey,
 } from "@/lib/store";
+import { checkHourlyCap } from "@/lib/limits";
 import { pingFromServer } from "@/lib/installPing";
 import { topUpIfLow, type TopUpResult } from "@/lib/autoTopUp";
 import { claimKey, idempotencyKey, meterIdentifier, releaseKey, saveKey } from "@/lib/idempotency";
@@ -96,6 +98,20 @@ async function handleMeter(req: Request, idemKey: string | null) {
       valuation.providerCostUsd,
       valuation.billedUsd
     );
+    const existing = findProjectCustomer(project.id, userId);
+    const capHit = existing ? checkHourlyCap(project, existing, valuation.creditsRequired) : null;
+    if (capHit) {
+      return corsJson(
+        {
+          blocked: true,
+          error: "usage_limit",
+          message: `Hourly limit reached (${capHit.usedLastHour.toLocaleString()} of ${capHit.cap.toLocaleString()} ${project.creditUnitName}). Try again later.`,
+          requiredCredits: valuation.creditsRequired,
+          retryAfterSec: capHit.retryAfterSec,
+        },
+        { status: 429, headers: { "Retry-After": String(capHit.retryAfterSec) } }
+      );
+    }
     let attempt = deduct();
     let topUp: TopUpResult | null = null;
     if (!attempt.allowed && attempt.reason !== "CUSTOMER_REVOKED") {

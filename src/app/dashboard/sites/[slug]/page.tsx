@@ -90,6 +90,15 @@ export default async function SiteOverview({ params }: { params: Promise<{ slug:
             </Link>
           </Card>
           <Card className="p-5">
+            <div className="text-[13px] text-zinc-500">Flagged buyers</div>
+            <div className="mt-1 text-2xl font-semibold tabular-nums text-zinc-900">
+              {num(site.customerList.filter((c) => (c.riskFlags?.length ?? 0) > 0).length)}
+            </div>
+            <p className="mt-1 text-xs text-zinc-500">
+              Discount used from another country, a card shared across accounts, or the hourly limit hit.
+            </p>
+          </Card>
+          <Card className="p-5">
             <div className="text-[13px] text-zinc-500">Blocked requests</div>
             <div className="mt-1 text-2xl font-semibold tabular-nums text-zinc-900">{num(site.blocked)}</div>
             <p className="mt-1 text-xs text-zinc-500">Refused with HTTP 402 because the user had no credits.</p>

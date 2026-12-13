@@ -18,6 +18,14 @@ export function projectCurrencies(project: Pick<Project, "packs">): string[] {
   return CURRENCIES.filter((c) => have.includes(c));
 }
 
+/** Currencies buyers of this website may pay in: priced, and turned on by the owner. */
+export function offeredCurrencies(project: Pick<Project, "packs" | "enabledCurrencies">): string[] {
+  const priced = projectCurrencies(project);
+  const on = project.enabledCurrencies;
+  if (!on?.length) return priced;
+  return priced.filter((c) => c === "usd" || c === "inr" || on.includes(c));
+}
+
 export function packAmount(pack: CreditPack, currency: string): number | null {
   const c = currency.toLowerCase();
   if (pack.prices?.[c] != null) return pack.prices[c];
@@ -74,7 +82,7 @@ export interface PriceQuote {
 /** What a buyer in `country` pays, optionally in a currency they picked. */
 export function quote(project: Project, countryRaw?: string | null, currencyRaw?: string | null): PriceQuote {
   const country = normalizeCountry(countryRaw);
-  const currencies = projectCurrencies(project);
+  const currencies = offeredCurrencies(project);
   let currency = (currencyRaw || "").toLowerCase();
   // Indian buyers must pay in INR (RBI); others may pick any currency we price in.
   if (country === "IN") currency = "inr";

@@ -50,6 +50,11 @@ export default async function CustomersPage({ params }: { params: Promise<{ slug
                     ) : (
                       <Badge tone="green">Active</Badge>
                     )}
+                    {(c.riskFlags?.length ?? 0) > 0 && (
+                      <span className="ml-1.5">
+                        <Badge tone="red">Flagged</Badge>
+                      </span>
+                    )}
                   </td>
                   <td className="px-5 py-3 text-right text-zinc-500">{timeAgo(c.createdAt)}</td>
                 </tr>

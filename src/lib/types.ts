@@ -71,6 +71,20 @@ export interface StripeConnection {
   connectedAt: string;
 }
 
+export interface RiskFlag {
+  type: "country_mismatch" | "shared_card" | "usage_spike";
+  at: string;
+  sessionId?: string;
+  /** Country the buyer chose (or was detected) at checkout. */
+  claimedCountry?: string;
+  cardCountry?: string;
+  billingCountry?: string;
+  discountPercent?: number;
+  /** For shared_card: other buyers (external IDs) who paid with the same card. */
+  otherUsers?: string[];
+  detail: string;
+}
+
 export interface AutoTopUp {
   enabled: boolean;
   packId: string;
@@ -161,6 +175,10 @@ export interface Project {
   stripe: ProjectStripeResources;
   /** Purchasing-power discounts by country group. Defaults apply when unset. */
   regionalPricing?: RegionalPrice[];
+  /** Most credits one buyer may use in an hour (0 or unset = no limit). */
+  maxCreditsPerUserPerHour?: number;
+  /** Currencies buyers may pay in (lower-case). USD and INR are always on. Unset = all. */
+  enabledCurrencies?: string[];
   /** Set when the owner connected their own Stripe account. */
   stripeConnection?: StripeConnection;
 }
@@ -190,6 +208,10 @@ export interface ProjectCustomer {
   country?: string;
   currency: string;
   autoTopUp?: AutoTopUp;
+  /** Possible abuse found at payment time. */
+  riskFlags?: RiskFlag[];
+  /** Stripe card fingerprints this buyer has paid with. */
+  cardFingerprints?: string[];
   stripeCustomerId: string;
   testClockId?: string;
   subscriptionId?: string;

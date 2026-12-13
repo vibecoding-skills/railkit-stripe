@@ -2,7 +2,8 @@ import { PricingForm } from "@/components/dashboard/PricingForm";
 import { Card, CardHeader } from "@/components/ui/primitives";
 import { RepriceButton } from "@/components/dashboard/RepriceButton";
 import { RegionalPricingForm } from "@/components/dashboard/RegionalPricingForm";
-import { packAmount, projectCurrencies, projectRegions } from "@/lib/pricing";
+import { offeredCurrencies, packAmount, projectCurrencies, projectRegions } from "@/lib/pricing";
+import { BuyerControlsForm } from "@/components/dashboard/BuyerControlsForm";
 import { loadSite } from "@/lib/dashboardData";
 import { getUsdRates, projectRates } from "@/lib/fx";
 import { fxDriftPercent } from "@/lib/reprice";
@@ -86,6 +87,19 @@ export default async function PricingPage({ params }: { params: Promise<{ slug: 
           liveDate={live?.date ?? null}
           driftPercent={drift}
           missingCurrencies={currencies.length < 11}
+        />
+      </Card>
+      <Card>
+        <CardHeader
+          title="Buyer controls"
+          description="Which currencies buyers see, and a per-buyer usage limit against runaway or scripted usage."
+        />
+        <BuyerControlsForm
+          slug={slug}
+          priced={currencies}
+          enabled={offeredCurrencies(p)}
+          hourlyCap={p.maxCreditsPerUserPerHour ?? 0}
+          unit={p.creditUnitName}
         />
       </Card>
       <Card>

@@ -4,6 +4,7 @@ import { AI_MODELS } from "@/lib/models";
 import type { ModelPrice } from "@/lib/types";
 import { projectForViewer } from "@/lib/projectView";
 import { projectRegions } from "@/lib/pricing";
+import { isCurrency } from "@/lib/currency";
 import { deleteProjectBySlug, getProjectBySlug, updateProjectBySlug } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
@@ -38,6 +39,8 @@ export async function PATCH(req: Request, ctx: Ctx) {
     geoPppDiscountPercent?: unknown;
     modelPrices?: unknown;
     regionalPricing?: unknown;
+    enabledCurrencies?: unknown;
+    maxCreditsPerUserPerHour?: unknown;
   };
   try {
     body = await req.json();
@@ -87,6 +90,14 @@ export async function PATCH(req: Request, ctx: Ctx) {
       );
       const india = next.regionalPricing.find((r) => r.id === "in");
       if (india) next.geoPppDiscountPercent = india.percentOff;
+    }
+    if (Array.isArray(body.enabledCurrencies)) {
+      const on = body.enabledCurrencies.filter((c): c is string => typeof c === "string" && isCurrency(c)).map((c) => c.toLowerCase());
+      next.enabledCurrencies = [...new Set(["usd", "inr", ...on])];
+    }
+    if (body.maxCreditsPerUserPerHour !== undefined) {
+      const cap = Math.floor(Number(body.maxCreditsPerUserPerHour));
+      if (cap >= 0 && cap <= 1e9) next.maxCreditsPerUserPerHour = cap;
     }
     if (typeof body.creditUnitName === "string" && body.creditUnitName.trim()) {
       next.creditUnitName = body.creditUnitName.trim().slice(0, 32);

@@ -4,6 +4,8 @@ import { loadSite } from "@/lib/dashboardData";
 import { StripeKeyForm } from "@/components/dashboard/StripeKeyForm";
 import { getStripeAccountStatus, stripeDashboardUrl } from "@/lib/stripe";
 
+const RADAR_RULE = "Review if ::railkit_country:: != :card_country: and ::railkit_discount_percent:: > 0";
+
 function Row({ label, id, href }: { label: string; id: string; href?: string }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
@@ -83,6 +85,29 @@ export default async function StripePage({ params }: { params: Promise<{ slug: s
           />
         </Card>
       )}
+      <Card>
+        <CardHeader
+          title="Stop regional-discount abuse at payment time"
+          description="Every RailKit payment carries the buyer's claimed country and discount as metadata. Add this rule in Stripe Radar (Radar for Fraud Teams) to review payments where the card's country doesn't match."
+        />
+        <div className="flex items-center justify-between gap-3 px-5 py-4">
+          <code className="block overflow-x-auto whitespace-nowrap rounded-md bg-zinc-50 px-3 py-2 font-mono text-[12px] text-zinc-800">
+            {RADAR_RULE}
+          </code>
+          <a
+            href={stripeDashboardUrl("/radar/rules", live)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex shrink-0 items-center gap-1 text-[13px] font-medium text-indigo-600 hover:text-indigo-500"
+          >
+            Open Radar rules <ExternalLink className="h-3 w-3" aria-hidden="true" />
+          </a>
+        </div>
+        <p className="border-t border-zinc-100 px-5 py-3 text-xs text-zinc-500">
+          RailKit also checks every purchase itself and flags the buyer when neither the card nor the billing address
+          matches the discounted country, or when one card pays for several accounts.
+        </p>
+      </Card>
       <Card>
         <CardHeader title="Billing objects" description="Created in Stripe when this website was added." />
         <div className="divide-y divide-zinc-100">

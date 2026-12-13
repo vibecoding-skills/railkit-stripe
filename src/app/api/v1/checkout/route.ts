@@ -136,6 +136,8 @@ export async function POST(req: Request) {
       railkit_pack_id: pack.id,
       railkit_credits: String(pack.credits),
       railkit_country: q.country ?? "",
+      // Radar can compare these with the card: Review if ::railkit_country:: != :card_country: and ::railkit_discount_percent:: > 0
+      railkit_discount_percent: String(region?.percentOff ?? 0),
       ...(region ? { railkit_region: region.id } : {}),
       ...(wantsAutoTopUp ? { railkit_auto_topup_below: String(autoTopUpBelow) } : {}),
     };

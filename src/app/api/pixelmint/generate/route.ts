@@ -1,4 +1,5 @@
 import { topUpIfLow } from "@/lib/autoTopUp";
+import { checkHourlyCap } from "@/lib/limits";
 import {
   callLiveGemini,
   gatewayJson,
@@ -72,6 +73,17 @@ export async function POST(req: Request) {
       status: 402,
       headers: check.headers,
     });
+  }
+  const capHit = checkHourlyCap(project, check.customer, 1);
+  if (capHit) {
+    return gatewayJson(
+      {
+        error: "usage_limit",
+        message: `Hourly limit reached (${capHit.usedLastHour.toLocaleString()} of ${capHit.cap.toLocaleString()} ${project.creditUnitName}). Try again later.`,
+        retryAfterSec: capHit.retryAfterSec,
+      },
+      { status: 429, headers: { "Retry-After": String(capHit.retryAfterSec) } }
+    );
   }
 
   // 2. Resolve server-side Gemini API key

@@ -70,6 +70,31 @@ export default async function CustomerPage({
         returnPath={`/dashboard/sites/${slug}/customers/${c.id}`}
       />
 
+      {(c.riskFlags?.length ?? 0) > 0 && (
+        <Card className="border-red-200">
+          <CardHeader
+            title="Possible abuse"
+            description="Found when this buyer paid. Check the payment in Stripe before acting."
+            action={<Badge tone="red">{c.riskFlags!.length} flag{c.riskFlags!.length === 1 ? "" : "s"}</Badge>}
+          />
+          <ul className="divide-y divide-zinc-100">
+            {[...c.riskFlags!].reverse().map((f, i) => (
+              <li key={i} className="px-5 py-3 text-[13px]">
+                <div className="font-medium text-zinc-900">
+                  {f.type === "country_mismatch"
+                    ? "Regional discount used from another country"
+                    : f.type === "shared_card"
+                      ? "Card shared across accounts"
+                      : "Unusual usage"}
+                </div>
+                <div className="text-zinc-600">{f.detail}</div>
+                <div className="mt-0.5 text-xs text-zinc-400">{timeAgo(f.at)}</div>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+
       <Card>
         <CardHeader
           title="Auto top-up"
