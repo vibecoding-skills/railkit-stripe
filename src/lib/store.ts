@@ -37,14 +37,31 @@ function ensureDataDir(): void {
 
 export function readStore(): TokentillStore {
   ensureDataDir();
-  if (!fs.existsSync(DATA_FILE)) {
+  let exists = fs.existsSync(DATA_FILE);
+  for (let i = 0; i < 5 && !exists; i++) {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 150);
+    exists = fs.existsSync(DATA_FILE);
+  }
+  if (!exists) {
     const initial = createInitialStore();
     writeStore(initial);
     return initial;
   }
   try {
-    const raw = fs.readFileSync(DATA_FILE, "utf8");
-    const parsed = JSON.parse(raw) as Partial<TokentillStore>;
+    // The file can be mid-write (shared bucket, two regions): retry briefly,
+    // and NEVER replace an unreadable file with an empty store.
+    let parsed: Partial<TokentillStore> | null = null;
+    let lastErr: unknown = null;
+    for (let i = 0; i < 6 && !parsed; i++) {
+      try {
+        const raw = fs.readFileSync(DATA_FILE, "utf8");
+        parsed = JSON.parse(raw) as Partial<TokentillStore>;
+      } catch (e) {
+        lastErr = e;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 150);
+      }
+    }
+    if (!parsed) throw Object.assign(new Error("store_unreadable"), { cause: lastErr, keep: true });
     return {
       users: Array.isArray(parsed.users) ? parsed.users : [],
       projects: Array.isArray(parsed.projects)
@@ -62,7 +79,8 @@ export function readStore(): TokentillStore {
       idempotency: parsed.idempotency && typeof parsed.idempotency === "object" ? parsed.idempotency : {},
       updatedAt: parsed.updatedAt ?? new Date().toISOString(),
     };
-  } catch {
+  } catch (e) {
+    if ((e as { keep?: boolean })?.keep) throw e;
     const initial = createInitialStore();
     writeStore(initial);
     return initial;
