@@ -83,12 +83,25 @@ export async function GET(req: Request) {
       }).format(amount);
     } catch (e) { return currency + ' ' + amount.toFixed(2); }
   }
+  function lowThreshold(){
+    var pr = state.data && state.data.pricing;
+    if (!pr || !pr.packs || !pr.packs.length) return 0;
+    return Math.max(1, Math.round(pr.packs[0].credits * 0.1));
+  }
+  function isLow(){
+    if (!state.data || !state.userId || state.data.status === 'unregistered') return false;
+    var b = Number(state.data.remainingCredits || 0);
+    return b < lowThreshold();
+  }
   function emit(){
     try {
-      window.dispatchEvent(new CustomEvent('railkit:balance', { detail: {
+      var detail = {
         remainingCredits: state.data ? Number(state.data.remainingCredits || 0) : null,
-        userId: state.userId
-      }}));
+        userId: state.userId,
+        low: isLow()
+      };
+      window.dispatchEvent(new CustomEvent('railkit:balance', { detail: detail }));
+      if (detail.low) window.dispatchEvent(new CustomEvent('railkit:low_balance', { detail: detail }));
     } catch (e) {}
   }
 
@@ -157,6 +170,9 @@ export async function GET(req: Request) {
       if (balance !== null) {
         html += '<div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:14px;"><span style="font-size:12px;color:#64748b;">Current balance</span>';
         html += '<span style="font-size:15px;font-weight:600;font-variant-numeric:tabular-nums;">' + balance.toLocaleString() + ' ' + esc(unit) + '</span></div>';
+        if (isLow() && !(state.data && state.data.autoTopUp)) {
+          html += '<div style="background:#fffbeb;color:#92400e;font-size:12px;padding:8px 10px;border-radius:8px;margin:-6px 0 12px;">' + (balance === 0 ? 'You are out of ' : 'You are running low on ') + esc(unit) + '. Top up below, or turn on auto top-up so you never run out.</div>';
+        }
         var fc = state.data && state.data.freeCredits;
         if (fc && fc.credits > 0 && fc.nextExpiry) {
           var daysLeft = Math.max(0, Math.ceil((Date.parse(fc.nextExpiry) - Date.now()) / 86400000));
@@ -216,7 +232,7 @@ export async function GET(req: Request) {
     if (state.showPill) {
       var label = balance !== null ? balance.toLocaleString() + ' ' + unit : 'Buy ' + unit;
       html += '<button id="rk-pill" style="display:inline-flex;align-items:center;gap:8px;background:#0f172a;color:#fff;border:none;border-radius:9999px;padding:10px 16px;font-size:13px;font-weight:600;cursor:pointer;box-shadow:0 8px 24px rgba(15,23,42,0.25);">';
-      html += '<span style="width:7px;height:7px;border-radius:9999px;background:' + (balance === 0 ? '#f87171' : '#34d399') + ';"></span>' + esc(label) + '</button>';
+      html += '<span style="width:7px;height:7px;border-radius:9999px;background:' + (balance === 0 ? '#f87171' : isLow() ? '#fbbf24' : '#34d399') + ';"></span>' + esc(label) + '</button>';
     }
 
     root.innerHTML = html;
