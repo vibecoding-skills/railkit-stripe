@@ -2,6 +2,7 @@ import { getRemainingCredits } from "@/lib/credits";
 import { creditsToMinor, paymentToUsd, projectRates } from "@/lib/fx";
 import { fromMinor } from "@/lib/currency";
 import { stripeFor } from "@/lib/stripe";
+import { notifyOwner } from "@/lib/ownerWebhooks";
 import { findProjectCustomer, getProjectById, updateCustomer } from "@/lib/store";
 import type { Project, ProjectCustomer } from "@/lib/types";
 
@@ -123,6 +124,13 @@ async function runTopUp(project: Project, found: ProjectCustomer): Promise<TopUp
         lastError: undefined,
       },
     }));
+    await notifyOwner(project, "topup.succeeded", {
+      userId: found.externalUserId,
+      credits: at.credits,
+      amountMinor: at.amountMinor,
+      currency: at.currency,
+      paymentIntentId: pi.id,
+    });
     return { charged: true, credits: at.credits, paymentIntentId: pi.id };
   } catch (err) {
     const message = err instanceof Error ? err.message : "Automatic top-up failed.";
@@ -131,6 +139,7 @@ async function runTopUp(project: Project, found: ProjectCustomer): Promise<TopUp
       ...c,
       autoTopUp: c.autoTopUp && { ...c.autoTopUp, enabled: false, pendingSince: undefined, lastError: message },
     }));
+    await notifyOwner(project, "topup.failed", { userId: found.externalUserId, error: message });
     return { charged: false, error: message };
   }
 }

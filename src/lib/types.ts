@@ -187,6 +187,15 @@ export interface Project {
   stripe: ProjectStripeResources;
   /** Purchasing-power discounts by country group. Defaults apply when unset. */
   regionalPricing?: RegionalPrice[];
+  /** Where RailKit sends signed events for this website. */
+  ownerWebhook?: {
+    url: string;
+    secretEnc: string;
+    createdAt: string;
+    deliveries?: Array<{ id: string; type: string; at: string; ok: boolean; status?: number; error?: string }>;
+  };
+  /** When model costs were last synced to providers' list prices. */
+  modelPricesSyncedAt?: string;
   /** Free credits each new user gets (0/unset = no trial). */
   trialCredits?: number;
   /** Days until unused trial credits expire. */
@@ -226,6 +235,8 @@ export interface ProjectCustomer {
   country?: string;
   currency: string;
   autoTopUp?: AutoTopUp;
+  /** Most credits this user may spend per calendar month (set by the website's server). */
+  monthlyBudgetCredits?: number;
   /** Trial and bonus credits (also counted in creditsGranted). */
   promos?: PromoGrant[];
   /** Possible abuse found at payment time. */

@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import { creditsToMinor, projectRates } from "@/lib/fx";
 import { projectLivemode, stripeFor } from "@/lib/stripe";
+import { notifyOwner } from "@/lib/ownerWebhooks";
 import { findProjectCustomer, readStore, updateCustomer, upsertCustomer } from "@/lib/store";
 import type { Project, ProjectCustomer, PromoGrant } from "@/lib/types";
 
@@ -124,5 +125,11 @@ export async function ensureTrialCustomer(project: Project, externalUserId: stri
     status: "active",
     createdAt: new Date().toISOString(),
   });
-  return grantPromo(project, customer, credits, project.trialExpiryDays ?? 14, "trial", "Free trial");
+  const granted = await grantPromo(project, customer, credits, project.trialExpiryDays ?? 14, "trial", "Free trial");
+  await notifyOwner(project, "trial.started", {
+    userId: externalUserId,
+    credits,
+    expiresInDays: project.trialExpiryDays ?? 14,
+  });
+  return granted;
 }

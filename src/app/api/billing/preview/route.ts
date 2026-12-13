@@ -1,3 +1,4 @@
+import { fromMinor } from "@/lib/currency";
 import { NextResponse } from "next/server";
 import { authorizeCustomer } from "@/lib/auth";
 import { isStripeConfigured, stripeFor } from "@/lib/stripe";
@@ -48,12 +49,12 @@ export async function GET(req: Request) {
       });
       invoicePreview = {
         currency: (preview.currency || customer.currency).toUpperCase(),
-        subtotal: (preview.subtotal || 0) / 100,
-        total: (preview.total || 0) / 100,
-        amountDue: (preview.amount_due || 0) / 100,
+        subtotal: fromMinor(preview.subtotal || 0, preview.currency || customer.currency),
+        total: fromMinor(preview.total || 0, preview.currency || customer.currency),
+        amountDue: fromMinor(preview.amount_due || 0, preview.currency || customer.currency),
         lines: preview.lines.data.map((line) => ({
           description: line.description,
-          amount: (line.amount || 0) / 100,
+          amount: fromMinor(line.amount || 0, preview.currency || customer.currency),
           quantity: line.quantity,
         })),
       };
@@ -77,8 +78,8 @@ export async function GET(req: Request) {
     if (firstBalance) {
       creditBalance = {
         availableAmount:
-          (firstBalance.available_balance?.monetary?.value || 0) / 100,
-        ledgerAmount: (firstBalance.ledger_balance?.monetary?.value || 0) / 100,
+          fromMinor(firstBalance.available_balance?.monetary?.value || 0, firstBalance.available_balance?.monetary?.currency || customer.currency),
+        ledgerAmount: fromMinor(firstBalance.ledger_balance?.monetary?.value || 0, firstBalance.ledger_balance?.monetary?.currency || customer.currency),
         currency: (
           firstBalance.available_balance?.monetary?.currency ||
           customer.currency

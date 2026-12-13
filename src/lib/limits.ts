@@ -1,4 +1,5 @@
 import { readStore, updateCustomer } from "@/lib/store";
+import { notifyOwner } from "@/lib/ownerWebhooks";
 import type { Project, ProjectCustomer } from "@/lib/types";
 
 const HOUR = 60 * 60 * 1000;
@@ -7,6 +8,23 @@ export interface LimitHit {
   usedLastHour: number;
   cap: number;
   retryAfterSec: number;
+}
+
+/** Credits a customer spent since the start of this calendar month (UTC). */
+export function creditsUsedThisMonth(customerId: string): number {
+  const now = new Date();
+  const start = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1);
+  return readStore()
+    .usageLogs.filter((l) => l.customerId === customerId && l.status === "metered" && Date.parse(l.createdAt) >= start)
+    .reduce((a, l) => a + l.creditsDeducted, 0);
+}
+
+/** The user's own monthly budget, if set and this request would go over it. */
+export function checkMonthlyBudget(customer: ProjectCustomer, creditsWanted: number): { used: number; budget: number } | null {
+  const budget = customer.monthlyBudgetCredits ?? 0;
+  if (!(budget > 0)) return null;
+  const used = creditsUsedThisMonth(customer.id);
+  return used + Math.max(0, creditsWanted) > budget ? { used, budget } : null;
 }
 
 /**
@@ -38,6 +56,12 @@ export function checkHourlyCap(project: Project, customer: ProjectCustomer, cred
         },
       ].slice(-20),
     }));
+  }
+  if (!alreadyFlagged) {
+    void notifyOwner(project, "buyer.flagged", {
+      userId: customer.externalUserId,
+      flags: [{ type: "usage_spike", detail: `Hit the hourly limit of ${cap} credits.` }],
+    });
   }
   return { usedLastHour: used, cap, retryAfterSec };
 }

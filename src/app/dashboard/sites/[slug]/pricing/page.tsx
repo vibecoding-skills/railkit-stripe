@@ -5,6 +5,7 @@ import { RegionalPricingForm } from "@/components/dashboard/RegionalPricingForm"
 import { offeredCurrencies, packAmount, projectCurrencies, projectRegions } from "@/lib/pricing";
 import { BuyerControlsForm } from "@/components/dashboard/BuyerControlsForm";
 import { TrialForm } from "@/components/dashboard/TrialForm";
+import { SyncPricesButton } from "@/components/dashboard/SyncPricesButton";
 import { loadSite } from "@/lib/dashboardData";
 import { getUsdRates, projectRates } from "@/lib/fx";
 import { fxDriftPercent } from "@/lib/reprice";
@@ -31,7 +32,15 @@ export default async function PricingPage({ params }: { params: Promise<{ slug: 
   };
   return (
     <div className="space-y-6">
+      <Card>
+        <CardHeader
+          title="Model costs"
+          description="What each model costs you. RailKit prices every request from these at your margin."
+        />
+        <SyncPricesButton slug={slug} syncedAt={p.modelPricesSyncedAt ?? null} />
+      </Card>
       <PricingForm
+        key={p.modelPricesSyncedAt ?? "initial"}
         slug={slug}
         initial={{
           margin: p.targetMarginPercent,

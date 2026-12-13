@@ -2,6 +2,9 @@ import crypto from "crypto";
 import type Stripe from "stripe";
 import { creditsToMinor, paymentToUsd, projectRates } from "@/lib/fx";
 import { stripeFor } from "@/lib/stripe";
+import { notifyOwner } from "@/lib/ownerWebhooks";
+import { getRemainingCredits } from "@/lib/credits";
+import { fromMinor } from "@/lib/currency";
 import { assessPurchase, paymentFacts, type PaymentFacts } from "@/lib/risk";
 import {
   claimSession,
@@ -55,7 +58,7 @@ export async function fulfillCheckoutSession(session: Stripe.Checkout.Session): 
   try {
     const stripe = stripeFor(project);
     const currency = (session.currency || found.currency || "usd").toLowerCase();
-    const amountPaid = (session.amount_total || 0) / 100;
+    const amountPaid = fromMinor(session.amount_total || 0, currency);
     const rates = projectRates(project);
     const paidUsd = await paymentToUsd(amountPaid, currency, rates);
 
@@ -164,6 +167,24 @@ export async function fulfillCheckoutSession(session: Stripe.Checkout.Session): 
       status: "active",
     }));
     if (!customer) throw new Error("Customer record disappeared during checkout.");
+
+    await notifyOwner(project, "credits.purchased", {
+      userId: customer.externalUserId,
+      email: customer.email,
+      credits,
+      amount: amountPaid,
+      currency,
+      balance: getRemainingCredits(customer),
+      autoTopUp: !!autoTopUp,
+      checkoutSessionId: session.id,
+    });
+    if (riskFlags.length) {
+      await notifyOwner(project, "buyer.flagged", {
+        userId: customer.externalUserId,
+        email: customer.email,
+        flags: riskFlags.map((f) => ({ type: f.type, detail: f.detail })),
+      });
+    }
 
     return {
       status: "fulfilled",

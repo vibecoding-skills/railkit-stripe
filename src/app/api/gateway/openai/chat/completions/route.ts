@@ -1,5 +1,5 @@
 import { topUpIfLow } from "@/lib/autoTopUp";
-import { checkHourlyCap } from "@/lib/limits";
+import { checkHourlyCap, checkMonthlyBudget } from "@/lib/limits";
 import { ensureTrialCustomer } from "@/lib/promo";
 import { claimKey, idempotencyKey, saveKey } from "@/lib/idempotency";
 import {
@@ -130,6 +130,16 @@ export async function POST(req: Request) {
       status: 402,
       headers: check.headers,
     });
+  }
+  const overBudget = checkMonthlyBudget(check.customer, 1);
+  if (overBudget) {
+    return gatewayJson(
+      {
+        error: "budget_exceeded",
+        message: `Monthly budget reached (${overBudget.used.toLocaleString()} of ${overBudget.budget.toLocaleString()} ${project.creditUnitName}).`,
+      },
+      { status: 429 }
+    );
   }
   const capHit = checkHourlyCap(project, check.customer, 1);
   if (capHit) {

@@ -1,3 +1,4 @@
+import { fromMinor } from "@/lib/currency";
 import { NextResponse } from "next/server";
 import { authorizeCustomer } from "@/lib/auth";
 import { isStripeConfigured, stripeDashboardUrl, stripeFor } from "@/lib/stripe";
@@ -104,9 +105,9 @@ export async function POST(req: Request) {
         number: latestInvoice.number ?? null,
         status: latestInvoice.status ?? null,
         currency: (latestInvoice.currency || customer.currency).toUpperCase(),
-        amountDue: (latestInvoice.amount_due || 0) / 100,
-        total: (latestInvoice.total || 0) / 100,
-        subtotal: (latestInvoice.subtotal || 0) / 100,
+        amountDue: fromMinor(latestInvoice.amount_due || 0, latestInvoice.currency || customer.currency),
+        total: fromMinor(latestInvoice.total || 0, latestInvoice.currency || customer.currency),
+        subtotal: fromMinor(latestInvoice.subtotal || 0, latestInvoice.currency || customer.currency),
         hostedInvoiceUrl: latestInvoice.hosted_invoice_url ?? null,
         invoicePdf: latestInvoice.invoice_pdf ?? null,
         dashboardUrl: stripeDashboardUrl(

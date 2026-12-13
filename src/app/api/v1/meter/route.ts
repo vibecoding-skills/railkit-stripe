@@ -8,7 +8,7 @@ import {
   findProjectCustomer,
   getProjectByApiKey,
 } from "@/lib/store";
-import { checkHourlyCap } from "@/lib/limits";
+import { checkHourlyCap, checkMonthlyBudget } from "@/lib/limits";
 import { ensureTrialCustomer } from "@/lib/promo";
 import { pingFromServer } from "@/lib/installPing";
 import { topUpIfLow, type TopUpResult } from "@/lib/autoTopUp";
@@ -113,6 +113,18 @@ async function handleMeter(req: Request, idemKey: string | null) {
           retryAfterSec: capHit.retryAfterSec,
         },
         { status: 429, headers: { "Retry-After": String(capHit.retryAfterSec) } }
+      );
+    }
+    const overBudget = existing ? checkMonthlyBudget(existing, valuation.creditsRequired) : null;
+    if (overBudget) {
+      return corsJson(
+        {
+          blocked: true,
+          error: "budget_exceeded",
+          message: `Monthly budget reached (${overBudget.used.toLocaleString()} of ${overBudget.budget.toLocaleString()} ${project.creditUnitName}).`,
+          requiredCredits: valuation.creditsRequired,
+        },
+        { status: 429 }
       );
     }
     let attempt = deduct();
