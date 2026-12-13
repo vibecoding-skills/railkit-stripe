@@ -41,6 +41,9 @@ export async function PATCH(req: Request, ctx: Ctx) {
     regionalPricing?: unknown;
     enabledCurrencies?: unknown;
     maxCreditsPerUserPerHour?: unknown;
+    trialCredits?: unknown;
+    trialExpiryDays?: unknown;
+    trialMaxPerDay?: unknown;
   };
   try {
     body = await req.json();
@@ -95,6 +98,13 @@ export async function PATCH(req: Request, ctx: Ctx) {
       const on = body.enabledCurrencies.filter((c): c is string => typeof c === "string" && isCurrency(c)).map((c) => c.toLowerCase());
       next.enabledCurrencies = [...new Set(["usd", "inr", ...on])];
     }
+    const int = (v: unknown, min: number, max: number) => {
+      const n = Math.floor(Number(v));
+      return Number.isFinite(n) && n >= min && n <= max ? n : undefined;
+    };
+    if (body.trialCredits !== undefined) next.trialCredits = int(body.trialCredits, 0, 10_000_000) ?? next.trialCredits;
+    if (body.trialExpiryDays !== undefined) next.trialExpiryDays = int(body.trialExpiryDays, 1, 365) ?? next.trialExpiryDays;
+    if (body.trialMaxPerDay !== undefined) next.trialMaxPerDay = int(body.trialMaxPerDay, 0, 1_000_000) ?? next.trialMaxPerDay;
     if (body.maxCreditsPerUserPerHour !== undefined) {
       const cap = Math.floor(Number(body.maxCreditsPerUserPerHour));
       if (cap >= 0 && cap <= 1e9) next.maxCreditsPerUserPerHour = cap;

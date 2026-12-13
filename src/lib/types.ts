@@ -85,6 +85,18 @@ export interface RiskFlag {
   detail: string;
 }
 
+/** Free or bonus credits that expire (trial, goodwill). Used before paid credits. */
+export interface PromoGrant {
+  source: "trial" | "bonus";
+  credits: number;
+  /** How many of these credits have been spent. */
+  used: number;
+  grantedAt: string;
+  expiresAt: string;
+  stripeGrantId?: string;
+  note?: string;
+}
+
 export interface AutoTopUp {
   enabled: boolean;
   packId: string;
@@ -175,6 +187,12 @@ export interface Project {
   stripe: ProjectStripeResources;
   /** Purchasing-power discounts by country group. Defaults apply when unset. */
   regionalPricing?: RegionalPrice[];
+  /** Free credits each new user gets (0/unset = no trial). */
+  trialCredits?: number;
+  /** Days until unused trial credits expire. */
+  trialExpiryDays?: number;
+  /** Most trials granted per day, against sign-up farming. */
+  trialMaxPerDay?: number;
   /** Most credits one buyer may use in an hour (0 or unset = no limit). */
   maxCreditsPerUserPerHour?: number;
   /** Currencies buyers may pay in (lower-case). USD and INR are always on. Unset = all. */
@@ -208,6 +226,8 @@ export interface ProjectCustomer {
   country?: string;
   currency: string;
   autoTopUp?: AutoTopUp;
+  /** Trial and bonus credits (also counted in creditsGranted). */
+  promos?: PromoGrant[];
   /** Possible abuse found at payment time. */
   riskFlags?: RiskFlag[];
   /** Stripe card fingerprints this buyer has paid with. */

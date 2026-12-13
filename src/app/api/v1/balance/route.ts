@@ -5,7 +5,7 @@ import {
   getProjectByApiKey,
   getProjectBySlug,
 } from "@/lib/store";
-import { getRemainingCredits } from "@/lib/credits";
+import { activePromo, getRemainingCredits } from "@/lib/credits";
 import { quote } from "@/lib/pricing";
 import { pingFromBrowser, pingFromServer } from "@/lib/installPing";
 
@@ -71,6 +71,10 @@ export async function GET(req: Request) {
       }),
     },
     pricing: quote(project, searchParams.get("country"), searchParams.get("currency")),
+    freeCredits: customer ? activePromo(customer) : null,
+    trialOffer: !customer && (project.trialCredits ?? 0) > 0
+      ? { credits: project.trialCredits, days: project.trialExpiryDays ?? 14 }
+      : null,
     autoTopUp: customer?.autoTopUp?.enabled
       ? { thresholdCredits: customer.autoTopUp.thresholdCredits, credits: customer.autoTopUp.credits }
       : null,

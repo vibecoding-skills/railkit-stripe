@@ -8,7 +8,7 @@ import type {
   UsageLog,
   User,
 } from "./types";
-import { getRemainingCredits } from "@/lib/credits";
+import { allocatePromoUsage, getRemainingCredits } from "@/lib/credits";
 import { normalizeFaviconUrl } from "@/lib/favicon";
 
 const DATA_DIR =
@@ -340,6 +340,8 @@ export function atomicDeductCustomerCredits(
   }
 
   customer.creditsUsed += creditsRequired;
+
+  allocatePromoUsage(customer, creditsRequired);
   customer.totalTokenCostUsd = Number(
     (customer.totalTokenCostUsd + providerCostUsd).toFixed(6)
   );
@@ -386,6 +388,7 @@ export function settleCustomerCredits(
 
   const safeCredits = Math.max(1, Math.ceil(creditsToDeduct));
   customer.creditsUsed += safeCredits;
+  allocatePromoUsage(customer, safeCredits);
   customer.totalTokenCostUsd = Number(
     (customer.totalTokenCostUsd + providerCostUsd).toFixed(6)
   );

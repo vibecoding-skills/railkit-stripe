@@ -8,6 +8,7 @@ import { loadSite, num, timeAgo, usd } from "@/lib/dashboardData";
 import { modelName } from "@/lib/models";
 import { projectLivemode, stripeDashboardUrl } from "@/lib/stripe";
 import { AutoTopUpOff } from "@/components/dashboard/AutoTopUpOff";
+import { BonusForm } from "@/components/dashboard/BonusForm";
 import { Badge } from "@/components/ui/primitives";
 
 export default async function CustomerPage({
@@ -94,6 +95,39 @@ export default async function CustomerPage({
           </ul>
         </Card>
       )}
+
+      <Card>
+        <CardHeader
+          title="Free and bonus credits"
+          description="Spent before paid credits. Unused ones expire, in RailKit and in Stripe (promotional credit grants)."
+        />
+        {(c.promos?.length ?? 0) === 0 ? (
+          <p className="px-5 py-4 text-[13px] text-zinc-500">No trial or bonus credits yet.</p>
+        ) : (
+          <ul className="divide-y divide-zinc-100">
+            {[...c.promos!].reverse().map((p, i) => {
+              const expired = Date.parse(p.expiresAt) <= Date.now();
+              return (
+                <li key={i} className="flex flex-wrap items-center justify-between gap-3 px-5 py-2.5 text-[13px]">
+                  <span className="text-zinc-900">
+                    {p.source === "trial" ? "Free trial" : "Bonus"}
+                    {p.note && p.source !== "trial" ? ` · ${p.note}` : ""}:{" "}
+                    <span className="tabular-nums">{num(p.credits)}</span> {site.project.creditUnitName}
+                  </span>
+                  <span className="tabular-nums text-zinc-500">
+                    {num(p.used)} used ·{" "}
+                    {expired
+                      ? `expired, ${num(Math.max(0, p.credits - p.used))} unused`
+                      : `expires ${new Date(p.expiresAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })}`}
+                    {p.stripeGrantId ? " · in Stripe" : ""}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        <BonusForm customerId={c.id} unit={site.project.creditUnitName} />
+      </Card>
 
       <Card>
         <CardHeader

@@ -4,6 +4,7 @@ import { RepriceButton } from "@/components/dashboard/RepriceButton";
 import { RegionalPricingForm } from "@/components/dashboard/RegionalPricingForm";
 import { offeredCurrencies, packAmount, projectCurrencies, projectRegions } from "@/lib/pricing";
 import { BuyerControlsForm } from "@/components/dashboard/BuyerControlsForm";
+import { TrialForm } from "@/components/dashboard/TrialForm";
 import { loadSite } from "@/lib/dashboardData";
 import { getUsdRates, projectRates } from "@/lib/fx";
 import { fxDriftPercent } from "@/lib/reprice";
@@ -87,6 +88,17 @@ export default async function PricingPage({ params }: { params: Promise<{ slug: 
           liveDate={live?.date ?? null}
           driftPercent={drift}
           missingCurrencies={currencies.length < 11}
+        />
+      </Card>
+      <Card>
+        <CardHeader
+          title="Free trial"
+          description="Let new users try your AI before paying. Credits are real Stripe promotional credit grants that expire."
+        />
+        <TrialForm
+          slug={slug}
+          unit={p.creditUnitName}
+          initial={{ credits: p.trialCredits ?? 0, days: p.trialExpiryDays ?? 14, perDay: p.trialMaxPerDay ?? 100 }}
         />
       </Card>
       <Card>

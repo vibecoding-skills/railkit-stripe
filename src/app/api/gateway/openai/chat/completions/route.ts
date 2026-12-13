@@ -1,5 +1,6 @@
 import { topUpIfLow } from "@/lib/autoTopUp";
 import { checkHourlyCap } from "@/lib/limits";
+import { ensureTrialCustomer } from "@/lib/promo";
 import { claimKey, idempotencyKey, saveKey } from "@/lib/idempotency";
 import {
   extractGatewayAuth,
@@ -121,6 +122,7 @@ export async function POST(req: Request) {
     }
     saveKey(project.id, idemKey, 200, { gateway: true });
   }
+  await ensureTrialCustomer(project, externalUserId);
   await topUpIfLow(project, externalUserId);
   const check = preFlightCheck(project, externalUserId, appUrl);
   if (!check.allowed) {

@@ -95,8 +95,12 @@ export async function POST(req: Request) {
           railkit_country: q.country ?? "",
         },
       });
+      // Same buyer paying in a new currency keeps their balance and history;
+      // only the Stripe customer (which holds one currency) changes.
+      const prev = customer;
       customer = {
-        id: `cust_${crypto.randomBytes(3).toString("hex")}`,
+        ...(prev ?? {}),
+        id: prev?.id ?? `cust_${crypto.randomBytes(3).toString("hex")}`,
         projectId: project.id,
         externalUserId,
         email,
@@ -106,14 +110,16 @@ export async function POST(req: Request) {
         currency,
         stripeCustomerId: stripeCustomer.id,
         testClockId,
-        creditsGranted: 0,
-        creditsUsed: 0,
-        totalPaidUsd: 0,
-        totalTokenCostUsd: 0,
-        totalBilledUsd: 0,
-        licenseKey: `rk_live_${crypto.randomBytes(14).toString("hex")}`,
-        status: "active",
-        createdAt: new Date().toISOString(),
+        subscriptionId: undefined,
+        autoTopUp: undefined,
+        creditsGranted: prev?.creditsGranted ?? 0,
+        creditsUsed: prev?.creditsUsed ?? 0,
+        totalPaidUsd: prev?.totalPaidUsd ?? 0,
+        totalTokenCostUsd: prev?.totalTokenCostUsd ?? 0,
+        totalBilledUsd: prev?.totalBilledUsd ?? 0,
+        licenseKey: prev?.licenseKey ?? `rk_live_${crypto.randomBytes(14).toString("hex")}`,
+        status: prev?.status ?? "active",
+        createdAt: prev?.createdAt ?? new Date().toISOString(),
       };
       upsertCustomer(customer);
     }

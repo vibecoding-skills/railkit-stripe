@@ -9,6 +9,7 @@ import {
   getProjectByApiKey,
 } from "@/lib/store";
 import { checkHourlyCap } from "@/lib/limits";
+import { ensureTrialCustomer } from "@/lib/promo";
 import { pingFromServer } from "@/lib/installPing";
 import { topUpIfLow, type TopUpResult } from "@/lib/autoTopUp";
 import { claimKey, idempotencyKey, meterIdentifier, releaseKey, saveKey } from "@/lib/idempotency";
@@ -98,6 +99,8 @@ async function handleMeter(req: Request, idemKey: string | null) {
       valuation.providerCostUsd,
       valuation.billedUsd
     );
+    // New user + free trial on this website: create them with trial credits.
+    await ensureTrialCustomer(project, userId);
     const existing = findProjectCustomer(project.id, userId);
     const capHit = existing ? checkHourlyCap(project, existing, valuation.creditsRequired) : null;
     if (capHit) {

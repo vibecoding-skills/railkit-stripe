@@ -157,6 +157,11 @@ export async function GET(req: Request) {
       if (balance !== null) {
         html += '<div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:14px;"><span style="font-size:12px;color:#64748b;">Current balance</span>';
         html += '<span style="font-size:15px;font-weight:600;font-variant-numeric:tabular-nums;">' + balance.toLocaleString() + ' ' + esc(unit) + '</span></div>';
+        var fc = state.data && state.data.freeCredits;
+        if (fc && fc.credits > 0 && fc.nextExpiry) {
+          var daysLeft = Math.max(0, Math.ceil((Date.parse(fc.nextExpiry) - Date.now()) / 86400000));
+          html += '<div style="font-size:12px;color:#047857;margin:-8px 0 12px;">Includes ' + Number(fc.credits).toLocaleString() + ' free ' + esc(unit) + ', expiring in ' + daysLeft + ' day' + (daysLeft === 1 ? '' : 's') + '.</div>';
+        }
       }
       var pricing = state.data && state.data.pricing;
       if (pricing) {

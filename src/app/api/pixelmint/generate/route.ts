@@ -1,5 +1,6 @@
 import { topUpIfLow } from "@/lib/autoTopUp";
 import { checkHourlyCap } from "@/lib/limits";
+import { ensureTrialCustomer } from "@/lib/promo";
 import {
   callLiveGemini,
   gatewayJson,
@@ -66,6 +67,7 @@ export async function POST(req: Request) {
   const appUrl = getAppUrl(req);
 
   // 1. Sub-5ms pre-flight balance check (HTTP 402 Payment Required before calling AI)
+  await ensureTrialCustomer(project, externalUserId);
   await topUpIfLow(project, externalUserId);
   const check = preFlightCheck(project, externalUserId, appUrl);
   if (!check.allowed) {
