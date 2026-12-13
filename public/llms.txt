@@ -1,0 +1,29 @@
+# Tokentill
+
+> Prepaid AI usage billing on Stripe: users buy credit packs via Stripe Checkout, apps meter LLM tokens per user, and users who run out get HTTP 402 with a top-up link.
+
+Tokentill runs on each website owner's own Stripe account. Integration has three parts: a widget script tag, a server-side meter call with the secret key (rk_proj_...), and showing the widget when the server gets a 402. API base: https://railkit-125289539446.asia-south1.run.app (custom domain https://tokentill.io coming soon).
+
+## Docs
+
+- [Docs](https://railkit-125289539446.asia-south1.run.app/docs): integration guide
+- [Connect your Stripe account](https://railkit-125289539446.asia-south1.run.app/docs/connect-stripe): how the owner links Stripe and rotates keys
+- [MCP server](https://railkit-125289539446.asia-south1.run.app/docs/mcp): tools for AI agents
+- [AGENTS.md](https://github.com/vibecoding-skills/railkit-stripe/blob/main/AGENTS.md): full guide for AI coding agents (env vars, snippets, error codes, webhooks)
+- [Node SDK](https://github.com/vibecoding-skills/railkit-stripe/tree/main/sdk): @tokentill/node
+
+## API
+
+- [POST /api/v1/meter](https://railkit-125289539446.asia-south1.run.app/docs): meter tokens for a user. Header x-api-key: rk_proj_..., optional Idempotency-Key. Body {userId, modelId, inputTokens, outputTokens}. Returns 402 insufficient_credits with topupUrl, 429 usage_limit/budget_exceeded, 400 model_not_priced, 409 idempotency_key_in_use
+- [GET /api/v1/balance?userId=](https://railkit-125289539446.asia-south1.run.app/docs): balance, packs, pricing, topupUrl (secret key)
+- [GET /api/v1/prices?projectSlug=&country=&currency=](https://railkit-125289539446.asia-south1.run.app/docs): regional pack and plan prices (public)
+- [POST /api/v1/checkout](https://railkit-125289539446.asia-south1.run.app/docs): {projectSlug, userId|email, packId|planId, returnUrl?, autoTopUpBelow?} returns a Stripe Checkout {url}
+- [POST /api/v1/budget](https://railkit-125289539446.asia-south1.run.app/docs): {userId, monthlyCredits} sets a monthly spend cap (secret key)
+- [POST /api/gateway/openai/chat/completions](https://railkit-125289539446.asia-south1.run.app/docs): OpenAI-compatible proxy; headers x-railkit-key and x-railkit-user (or body user)
+- [POST /api/gateway/gemini](https://railkit-125289539446.asia-south1.run.app/docs): Gemini proxy; headers x-railkit-key, x-railkit-user, x-gemini-api-key
+- [GET /api/embed.js](https://railkit-125289539446.asia-south1.run.app/api/embed.js): widget; script tag attributes data-project, data-user, data-email; JS window.Tokentill.open() / refresh() / setUser()
+- [POST /api/mcp](https://railkit-125289539446.asia-south1.run.app/docs/mcp): MCP server, Authorization: Bearer rk_proj_...; tools get_prices, get_balance, estimate_cost, meter_usage, create_checkout_link, get_website
+
+## Optional
+
+- Webhooks: header Tokentill-Signature: t=<unix>,v1=<hex HMAC-SHA256(secret, "<t>.<rawBody>")>; events credits.purchased, balance.low, topup.succeeded, topup.failed, buyer.flagged, trial.started

@@ -26,7 +26,12 @@ declare global {
 }
 
 const SCRIPT_ID = "pixelmint-railkit-embed";
-const PROJECT_SLUG = "pixelmint";
+/** Which Tokentill website this copy of the app bills through: ?site=<slug>, default PixelMint. */
+export function siteSlug(): string {
+  if (typeof window === "undefined") return "pixelmint";
+  const s = new URLSearchParams(window.location.search).get("site") || "";
+  return /^[a-z0-9-]{1,60}$/.test(s) ? s : "pixelmint";
+}
 
 /**
  * Loads the Tokentill credits widget once and keeps it pointed at the signed-in
@@ -80,7 +85,7 @@ export function useTokentill(user: { id: string; email: string } | null) {
     script.id = SCRIPT_ID;
     script.src = "/api/embed.js";
     script.async = true;
-    script.setAttribute("data-project", PROJECT_SLUG);
+    script.setAttribute("data-project", siteSlug());
     script.setAttribute("data-user", userId);
     script.setAttribute("data-email", email);
     script.setAttribute("data-pill", "false");

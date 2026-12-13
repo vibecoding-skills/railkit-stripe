@@ -10,7 +10,7 @@ import {
 } from "react";
 import Link from "next/link";
 import { AlertCircle, ImageOff, LogOut, RotateCcw, Sparkles, Wand2, Zap } from "lucide-react";
-import { useTokentill } from "./pixelmint/railkit";
+import { siteSlug, useTokentill } from "./pixelmint/railkit";
 import {
   Lightbox,
   OutOfCreditsDialog,
@@ -281,7 +281,7 @@ export default function PixelMintClient() {
         const res = await fetch("/api/pixelmint/generate", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ userId: userIdFromEmail(user.email), prompt: p }),
+          body: JSON.stringify({ userId: userIdFromEmail(user.email), prompt: p, site: siteSlug() }),
         });
         let data: GenerateSuccess | GenerateError | null = null;
         try {

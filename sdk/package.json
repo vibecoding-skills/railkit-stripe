@@ -1,0 +1,33 @@
+{
+  "name": "@tokentill/node",
+  "version": "0.1.0",
+  "description": "Node.js SDK for Tokentill: prepaid AI usage billing on Stripe. Meter tokens, check balances, sell credit packs, verify webhooks.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": ["stripe", "billing", "ai", "llm", "tokens", "metering", "credits", "openai", "gemini"],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vibecoding-skills/railkit-stripe.git",
+    "directory": "sdk"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.21",
+    "typescript": "^5.8.3"
+  }
+}

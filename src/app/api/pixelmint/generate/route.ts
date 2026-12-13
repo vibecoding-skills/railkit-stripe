@@ -35,8 +35,14 @@ export async function POST(req: Request) {
     );
   }
 
-  // PixelMint is one Tokentill customer: its backend always bills its own project.
-  const projectSlug = (process.env.PIXELMINT_PROJECT_SLUG || "pixelmint").trim();
+  // The PixelMint demo app bills its own website by default. For demos it can
+  // also run as another Tokentill website (/pixelmint?site=<slug>) that prices
+  // the image model, so a newly added website can be shown end to end.
+  const defaultSlug = (process.env.PIXELMINT_PROJECT_SLUG || "pixelmint").trim();
+  const requested = typeof body.site === "string" && /^[a-z0-9-]{1,60}$/.test(body.site) ? body.site : "";
+  const requestedProject = requested ? getProjectBySlug(requested) : null;
+  const projectSlug =
+    requestedProject && requestedProject.selectedModelIds.includes("gemini-3.1-flash-lite-image") ? requested : defaultSlug;
   const externalUserId =
     typeof body.userId === "string" ? body.userId.trim() : "";
   const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";

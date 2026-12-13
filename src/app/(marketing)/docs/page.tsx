@@ -8,6 +8,7 @@ const SECTIONS = [
   { id: "overview", label: "Overview" },
   { id: "add-website", label: "1. Add your website" },
   { id: "connect-stripe", label: "Connect your Stripe account" },
+  { id: "ai-agents", label: "AI agents (MCP) & SDK" },
   { id: "widget", label: "2. Install the widget" },
   { id: "metering-api", label: "3. Meter usage" },
   { id: "proxy", label: "Model proxy (optional)" },
@@ -89,6 +90,19 @@ export default async function DocsPage() {
             step-by-step guide
           </Link>
           : create the account, set up exports from India, make the key, link it, test it and go live.
+        </P>
+
+        <H2 id="ai-agents">AI agents (MCP) &amp; SDK</H2>
+        <P>
+          Connect Claude, Cursor or any MCP client to your website&apos;s billing with the{" "}
+          <Link href="/docs/mcp" className="font-medium text-indigo-600 hover:text-indigo-500">
+            Tokentill MCP server
+          </Link>
+          , or use the TypeScript SDK and the AGENTS.md guide in the{" "}
+          <a href="https://github.com/vibecoding-skills/railkit-stripe" className="font-medium text-indigo-600 hover:text-indigo-500">
+            GitHub repository
+          </a>
+          .
         </P>
 
         <H2 id="widget">2. Install the widget</H2>
