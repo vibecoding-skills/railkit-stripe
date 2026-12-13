@@ -28,11 +28,8 @@ export async function SiteHeader() {
           </nav>
         </div>
         <div className="flex items-center gap-2">
-          <ButtonLink href="/login" variant="ghost" size="sm">
-            Sign in
-          </ButtonLink>
-          <ButtonLink href="/signup" size="sm">
-            Get started
+          <ButtonLink href="/login" size="sm">
+            Log in
           </ButtonLink>
         </div>
       </div>
