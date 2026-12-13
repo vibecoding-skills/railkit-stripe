@@ -6,7 +6,9 @@ import { CopyButton } from "@/components/ui/CodeBlock";
 import { Card, CardHeader, Stat } from "@/components/ui/primitives";
 import { loadSite, num, timeAgo, usd } from "@/lib/dashboardData";
 import { modelName } from "@/lib/models";
-import { stripeDashboardUrl } from "@/lib/stripe";
+import { projectLivemode, stripeDashboardUrl } from "@/lib/stripe";
+import { AutoTopUpOff } from "@/components/dashboard/AutoTopUpOff";
+import { Badge } from "@/components/ui/primitives";
 
 export default async function CustomerPage({
   params,
@@ -18,7 +20,16 @@ export default async function CustomerPage({
   const c = site.customerList.find((x) => x.id === customerId);
   if (!c) notFound();
   const logs = site.logs.filter((l) => l.customerId === c.id).slice(0, 25);
-  const livemode = !!process.env.STRIPE_SECRET_KEY?.startsWith("sk_live_");
+  const livemode = projectLivemode(site.project);
+  const at = c.autoTopUp;
+  const money = (minor: number, cur: string) => {
+    const major = cur.toLowerCase() === "jpy" ? minor : minor / 100;
+    try {
+      return new Intl.NumberFormat("en-US", { style: "currency", currency: cur.toUpperCase() }).format(major);
+    } catch {
+      return `${major} ${cur.toUpperCase()}`;
+    }
+  };
   const isStripe = !c.stripeCustomerId.startsWith("cus_local_");
 
   return (
@@ -58,6 +69,57 @@ export default async function CustomerPage({
         invoice={c.finalizedInvoice}
         returnPath={`/dashboard/sites/${slug}/customers/${c.id}`}
       />
+
+      <Card>
+        <CardHeader
+          title="Auto top-up"
+          description="Buyers opt in at checkout. RailKit charges their saved card off-session when their balance runs low."
+          action={
+            at?.enabled ? (
+              <Badge tone="green">On</Badge>
+            ) : at ? (
+              <Badge tone={at.lastError ? "red" : "neutral"}>{at.lastError ? "Stopped" : "Off"}</Badge>
+            ) : (
+              <Badge tone="neutral">Not set up</Badge>
+            )
+          }
+        />
+        {at ? (
+          <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4 text-[13px]">
+            <div className="space-y-1 text-zinc-600">
+              <div>
+                Buys <span className="font-medium text-zinc-900">{num(at.credits)} {site.project.creditUnitName}</span> for{" "}
+                <span className="font-medium text-zinc-900">{money(at.amountMinor, at.currency)}</span> when the balance drops
+                below <span className="font-medium text-zinc-900">{num(at.thresholdCredits)}</span>.
+              </div>
+              <div>
+                {at.count ? `${at.count} automatic charge${at.count === 1 ? "" : "s"}, last ${timeAgo(at.lastChargedAt)}` : "No automatic charges yet"}
+                {at.lastPaymentIntentId && isStripe && (
+                  <>
+                    {" · "}
+                    <a
+                      href={stripeDashboardUrl(`/payments/${at.lastPaymentIntentId}`, livemode)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-medium text-indigo-600 hover:text-indigo-500"
+                    >
+                      Last payment in Stripe
+                    </a>
+                  </>
+                )}
+              </div>
+              {at.lastError && <div className="text-red-700">Stopped: {at.lastError}</div>}
+            </div>
+            {at.enabled && <AutoTopUpOff customerId={c.id} />}
+          </div>
+        ) : (
+          <p className="px-5 py-4 text-[13px] text-zinc-500">
+            {c.currency.toLowerCase() === "inr"
+              ? "Not available for INR payments: Indian cards need an RBI e-mandate for saved-card charges."
+              : "This buyer hasn't opted in yet. They can tick “Auto top-up” when they buy credits."}
+          </p>
+        )}
+      </Card>
 
       <Card>
         <CardHeader title="License key" description="Issued with the customer's first purchase. Your app can use it to identify paying users." />

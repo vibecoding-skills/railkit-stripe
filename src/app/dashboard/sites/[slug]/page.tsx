@@ -3,6 +3,7 @@ import { ArrowRight, Plug } from "lucide-react";
 import { Badge, ButtonLink, Card, CardHeader, Stat } from "@/components/ui/primitives";
 import { loadSite, num, timeAgo, usd } from "@/lib/dashboardData";
 import { modelName } from "@/lib/models";
+import { CrossBorderStats } from "@/components/dashboard/CrossBorderStats";
 
 export default async function SiteOverview({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
@@ -42,6 +43,8 @@ export default async function SiteOverview({ params }: { params: Promise<{ slug:
           hint={`Target ${site.project.targetMarginPercent}%`}
         />
       </div>
+
+      <CrossBorderStats customers={site.customerList} logs={site.logs} />
 
       <div className="grid gap-6 lg:grid-cols-[1fr_300px]">
         <Card>
