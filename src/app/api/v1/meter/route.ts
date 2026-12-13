@@ -10,6 +10,7 @@ import {
 } from "@/lib/store";
 import { checkHourlyCap, checkMonthlyBudget } from "@/lib/limits";
 import { ensureTrialCustomer } from "@/lib/promo";
+import { maybeLowBalance } from "@/lib/ownerWebhooks";
 import { pingFromServer } from "@/lib/installPing";
 import { topUpIfLow, type TopUpResult } from "@/lib/autoTopUp";
 import { claimKey, idempotencyKey, meterIdentifier, releaseKey, saveKey } from "@/lib/idempotency";
@@ -234,7 +235,10 @@ async function handleMeter(req: Request, idemKey: string | null) {
       stripeNote,
       latencyMs: attempt.latencyMs,
       topupUrl,
-      autoTopUp: topUp ?? (await topUpIfLow(project, userId)),
+      autoTopUp: await (async () => {
+        await maybeLowBalance(project, userId, attempt.remainingCredits + valuation.creditsRequired, attempt.remainingCredits);
+        return topUp ?? (await topUpIfLow(project, userId));
+      })(),
     });
   } catch (err) {
     const message =

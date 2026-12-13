@@ -9,6 +9,7 @@ import {
 import { canBill, stripeFor } from "./stripe";
 import { topUpIfLow } from "./autoTopUp";
 import { meterIdentifier } from "./idempotency";
+import { maybeLowBalance } from "./ownerWebhooks";
 import type { Project, ProjectCustomer } from "./types";
 import { getRemainingCredits } from "@/lib/credits";
 
@@ -317,6 +318,7 @@ export async function settleGatewayUsage({
     headers["X-RailKit-Topup-Url"] = topupUrl;
   }
 
+  await maybeLowBalance(project, customer.externalUserId, remainingCredits + creditsDeducted, remainingCredits);
   const topUp = await topUpIfLow(project, customer.externalUserId);
   if (topUp?.charged) {
     headers["X-RailKit-Auto-Top-Up"] = String(topUp.credits);

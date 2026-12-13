@@ -1,7 +1,7 @@
 import crypto from "crypto";
 import { decryptSecret } from "@/lib/secrets";
 import { BlockedUrlError, safeFetch } from "@/lib/safeFetch";
-import { getProjectById, updateProjectBySlug } from "@/lib/store";
+import { findProjectCustomer, getProjectById, updateCustomer, updateProjectBySlug } from "@/lib/store";
 import type { Project } from "@/lib/types";
 
 export const OWNER_EVENTS = [
@@ -13,6 +13,24 @@ export const OWNER_EVENTS = [
   "trial.started",
 ] as const;
 export type OwnerEvent = (typeof OWNER_EVENTS)[number] | "test";
+
+/** Low-balance line: 10% of the smallest pack. */
+export function lowBalanceThreshold(project: Project): number {
+  const smallest = Math.min(...project.packs.map((p) => p.credits));
+  return Number.isFinite(smallest) ? Math.max(1, Math.round(smallest * 0.1)) : 0;
+}
+
+/** Fire balance.low when a request leaves the balance under the line, at most once a day per user. */
+export async function maybeLowBalance(project: Project, userId: string, before: number, after: number) {
+  const line = lowBalanceThreshold(project);
+  if (!(line > 0) || after >= line || after >= before) return;
+  const customer = findProjectCustomer(project.id, userId);
+  if (!customer || !project.ownerWebhook) return;
+  const last = customer.lowBalanceNotifiedAt ? Date.parse(customer.lowBalanceNotifiedAt) : 0;
+  if (Date.now() - last < 24 * 60 * 60 * 1000) return;
+  updateCustomer(customer.id, (c) => ({ ...c, lowBalanceNotifiedAt: new Date().toISOString() }));
+  await notifyOwner(project, "balance.low", { userId: customer.externalUserId, balance: after, threshold: line });
+}
 
 /** Stripe-style signature: t=<unix>,v1=HMAC_SHA256(secret, "<t>.<body>"). */
 export function signPayload(secret: string, body: string, t = Math.floor(Date.now() / 1000)): string {

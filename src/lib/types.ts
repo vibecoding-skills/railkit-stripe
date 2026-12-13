@@ -237,6 +237,8 @@ export interface ProjectCustomer {
   autoTopUp?: AutoTopUp;
   /** Most credits this user may spend per calendar month (set by the website's server). */
   monthlyBudgetCredits?: number;
+  /** Last balance.low webhook for this user. */
+  lowBalanceNotifiedAt?: string;
   /** Trial and bonus credits (also counted in creditsGranted). */
   promos?: PromoGrant[];
   /** Possible abuse found at payment time. */
