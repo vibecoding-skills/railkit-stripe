@@ -180,3 +180,33 @@ export interface RailKitStore {
   fxRates?: FxRates;
   updatedAt: string;
 }
+
+/** The only project fields that may be sent to public pages (hosted checkout). */
+export type PublicProject = Pick<
+  Project,
+  | "slug"
+  | "name"
+  | "description"
+  | "domain"
+  | "faviconUrl"
+  | "websiteUrl"
+  | "creditUnitName"
+  | "geoPppDiscountPercent"
+> & { packs: Omit<CreditPack, "stripePriceId">[] };
+
+export function toPublicProject(p: Project): PublicProject {
+  return {
+    slug: p.slug,
+    name: p.name,
+    description: p.description,
+    domain: p.domain,
+    faviconUrl: p.faviconUrl,
+    websiteUrl: p.websiteUrl,
+    creditUnitName: p.creditUnitName,
+    geoPppDiscountPercent: p.geoPppDiscountPercent,
+    packs: p.packs.map(({ stripePriceId, ...pack }) => {
+      void stripePriceId;
+      return pack;
+    }),
+  };
+}

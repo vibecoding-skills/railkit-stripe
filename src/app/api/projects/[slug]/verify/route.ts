@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { canAccessProject, forbidden, getViewer, unauthorized } from "@/lib/auth";
 import { projectForViewer } from "@/lib/projectView";
 import { getProjectBySlug, updateInstallation } from "@/lib/store";
+import { safeFetch } from "@/lib/safeFetch";
 
 export const dynamic = "force-dynamic";
 
@@ -20,8 +21,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ slug: string }
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 6000);
   try {
-    const res = await fetch(project.websiteUrl, {
-      redirect: "follow",
+    const res = await safeFetch(project.websiteUrl, {
       signal: controller.signal,
       headers: {
         "User-Agent": "Mozilla/5.0 (compatible; RailKitInstallCheck/1.0)",

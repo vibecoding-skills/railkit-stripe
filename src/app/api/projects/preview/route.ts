@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getViewer, unauthorized } from "@/lib/auth";
 import { fetchWebsiteMetadata } from "@/lib/onboard";
+import { BlockedUrlError } from "@/lib/safeFetch";
 
 export const dynamic = "force-dynamic";
 
@@ -26,9 +27,14 @@ export async function POST(req: Request) {
       );
     }
     return NextResponse.json({ site: meta });
-  } catch {
+  } catch (err) {
     return NextResponse.json(
-      { error: "That doesn't look like a valid URL. Try something like example.com." },
+      {
+        error:
+          err instanceof BlockedUrlError
+            ? err.message
+            : "That doesn't look like a valid URL. Try something like example.com.",
+      },
       { status: 400 }
     );
   }

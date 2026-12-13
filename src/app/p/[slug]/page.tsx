@@ -3,8 +3,8 @@ import Link from "next/link";
 import { headers } from "next/headers";
 import { getProjectBySlug } from "@/lib/store";
 import HostedPortal from "@/components/HostedPortal";
-import { maskApiKey } from "@/lib/adminAuth";
 import type { Project } from "@/lib/types";
+import { toPublicProject } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -106,12 +106,9 @@ export default async function ProjectPortalPage({
   );
   const safeReturnUrl = getSafeReturnUrl(sp.return, project, railkitHost);
 
-  // Never serialize the raw project API key into this public page's RSC payload.
-  const publicProject = {
-    ...project,
-    apiKey: "",
-    apiKeyMasked: maskApiKey(project.apiKey),
-  };
+  // Only public fields reach this page's payload: no secret key, owner costs,
+  // owner id, installation details or Stripe internals.
+  const publicProject = toPublicProject(project);
 
   return (
     <HostedPortal

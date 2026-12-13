@@ -14,7 +14,9 @@ import {
   RotateCw,
   X,
 } from "lucide-react";
-import type { CreditPack, Project, ProjectCustomer, RegionCode } from "@/lib/types";
+import type { PublicProject as Project, ProjectCustomer, RegionCode } from "@/lib/types";
+
+type CreditPack = Project["packs"][number];
 import { getRemainingCredits } from "@/lib/credits";
 
 interface HostedPortalProps {

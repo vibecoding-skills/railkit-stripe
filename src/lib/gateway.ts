@@ -379,11 +379,15 @@ export async function callLiveGemini({
     mode === "image" ? DEFAULT_GEMINI_IMAGE_CASCADE : DEFAULT_GEMINI_CASCADE;
 
   const allowed = new Set(billableModels);
-  const candidates = Array.from(
-    new Set([...(model?.trim() ? [model.trim()] : []), ...cascade])
-  ).filter((m) => allowed.has(m));
+  const requested = model?.trim();
+  // A named model is used as-is (never swapped for another); the fallback
+  // cascade only applies when the caller didn't ask for a specific model.
+  if (requested && !allowed.has(requested)) {
+    throw new UnknownModelError(requested);
+  }
+  const candidates = requested ? [requested] : cascade.filter((m) => allowed.has(m));
   if (candidates.length === 0) {
-    throw new UnknownModelError(model?.trim() || cascade[0]);
+    throw new UnknownModelError(cascade[0]);
   }
 
   let payload: Record<string, unknown>;

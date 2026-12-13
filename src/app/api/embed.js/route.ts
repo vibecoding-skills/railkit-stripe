@@ -28,6 +28,7 @@ export async function GET(req: Request) {
   var projectSlug = el ? (el.getAttribute('data-project') || '') : '';
   var apiBase = ${JSON.stringify(apiBase)};
   if (!projectSlug) { console.warn('[RailKit] Add data-project="<your-site>" to the embed script.'); return; }
+  if (el && !el.getAttribute('data-user')) console.warn('[RailKit] No data-user set: buyers will be asked for their email. Pass the ID of your signed-in user so credits land on their account.');
 
   var state = {
     open: false, loading: false, checkingOut: null, error: null, data: null,
@@ -91,12 +92,17 @@ export async function GET(req: Request) {
   }
 
   function startCheckout(packId){
+    if (!state.userId && !/^[^ @]+@[^ @]+[.][^ @]+$/.test(state.email || '')) {
+      state.error = 'Enter your email so we can add the credits to your account.'; render();
+      var input = root.querySelector('#rk-email'); if (input) input.focus();
+      return;
+    }
     state.checkingOut = packId; state.error = null; render();
     fetch(apiBase + '/api/v1/checkout', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         projectSlug: projectSlug, packId: packId, region: state.region,
-        userId: state.userId || undefined, email: state.email || undefined,
+        userId: state.userId || state.email, email: state.email || undefined,
         returnUrl: window.location.href.split('#')[0]
       })
     }).then(function(r){ return r.json().then(function(d){ return { ok: r.ok, d: d }; }); })
@@ -132,6 +138,10 @@ export async function GET(req: Request) {
         html += '<button data-region="' + r[0] + '" role="radio" aria-checked="' + on + '" style="flex:1;border:none;padding:6px 0;font-size:12px;font-weight:600;border-radius:8px;cursor:pointer;background:' + (on ? '#fff' : 'transparent') + ';color:' + (on ? '#0f172a' : '#64748b') + ';box-shadow:' + (on ? '0 1px 2px rgba(15,23,42,0.12)' : 'none') + ';">' + r[1] + '</button>';
       });
       html += '</div>';
+      if (!state.userId) {
+        html += '<label for="rk-email" style="display:block;font-size:12px;font-weight:600;color:#334155;margin-bottom:4px;">Your email</label>';
+        html += '<input id="rk-email" type="email" autocomplete="email" placeholder="you@example.com" value="' + esc(state.email) + '" style="box-sizing:border-box;width:100%;border:1px solid #cbd5e1;border-radius:10px;padding:9px 12px;font-size:14px;margin-bottom:12px;color:#0f172a;" />';
+      }
       if (state.error) html += '<div style="background:#fef2f2;color:#b91c1c;font-size:12px;padding:8px 10px;border-radius:8px;margin-bottom:10px;">' + esc(state.error) + '</div>';
       if (!proj) {
         html += '<div style="padding:20px 0;text-align:center;font-size:13px;color:#64748b;">Loading…</div>';
@@ -161,6 +171,8 @@ export async function GET(req: Request) {
     if (close) close.onclick = function(){ api.close(); };
     var back = root.querySelector('#rk-backdrop');
     if (back) back.onclick = function(e){ if (e.target === back) api.close(); };
+    var emailInput = root.querySelector('#rk-email');
+    if (emailInput) emailInput.oninput = function(){ state.email = emailInput.value.trim(); };
     Array.prototype.forEach.call(root.querySelectorAll('[data-region]'), function(b){
       b.onclick = function(){ state.region = b.getAttribute('data-region') || 'US'; render(); };
     });

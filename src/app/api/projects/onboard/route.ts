@@ -13,6 +13,7 @@ export const maxDuration = 60;
 
 const MAX_WEBSITES_PER_ACCOUNT = 20;
 import type { CreditPack, ModelPrice, Project } from "@/lib/types";
+import { BlockedUrlError } from "@/lib/safeFetch";
 
 export async function POST(req: Request) {
   const viewer = getViewer(req);
@@ -63,9 +64,14 @@ export async function POST(req: Request) {
     let siteMeta;
     try {
       siteMeta = await fetchWebsiteMetadata(body.websiteUrl);
-    } catch {
+    } catch (err) {
       return NextResponse.json(
-        { error: "Invalid website URL format. Include a domain like example.com." },
+        {
+          error:
+            err instanceof BlockedUrlError
+              ? err.message
+              : "Invalid website URL format. Include a domain like example.com.",
+        },
         { status: 400 }
       );
     }

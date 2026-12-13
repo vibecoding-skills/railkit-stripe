@@ -1,6 +1,6 @@
 import { corsJson, corsOptions, extractApiKey } from "@/lib/cors";
 import { projectModelPrice, UnknownModelError, valueTokens } from "@/lib/models";
-import { getProjectByApiKey, getProjectBySlug } from "@/lib/store";
+import { getProjectByApiKey } from "@/lib/store";
 
 export async function OPTIONS() {
   return corsOptions();
@@ -9,24 +9,20 @@ export async function OPTIONS() {
 export async function POST(req: Request) {
   try {
     const body = (await req.json()) as {
-      projectSlug?: string;
       modelId?: string;
       inputTokens?: number;
       outputTokens?: number;
       targetMarginPercent?: number;
     };
 
+    // Server-only: the result reveals the website's own model costs and margin.
     const apiKey = extractApiKey(req);
-    const project = apiKey
-      ? getProjectByApiKey(apiKey)
-      : body.projectSlug
-        ? getProjectBySlug(body.projectSlug)
-        : null;
+    const project = apiKey ? getProjectByApiKey(apiKey) : null;
 
     if (!project) {
       return corsJson(
-        { error: "project_not_found", message: "Provide x-api-key or a valid projectSlug." },
-        { status: 404 }
+        { error: "unauthorized", message: "Provide your website's secret key in the x-api-key header." },
+        { status: 401 }
       );
     }
     const modelId = body.modelId?.trim() || "";

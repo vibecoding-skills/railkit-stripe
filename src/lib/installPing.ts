@@ -22,6 +22,13 @@ export function pingFromBrowser(req: Request, project: Project): void {
     if (!from) return;
     const appHost = new URL(getAppUrl(req)).host.toLowerCase();
     if (from.host.toLowerCase() === appHost) return;
+    // "Connected" means seen on the website's own domain (or a subdomain).
+    const host = from.hostname.toLowerCase();
+    const domain = project.domain.toLowerCase();
+    const onOwnDomain = host === domain || host.endsWith(`.${domain}`);
+    const localDev =
+      process.env.NODE_ENV !== "production" && (host === "localhost" || host === "127.0.0.1");
+    if (!onOwnDomain && !localDev) return;
     recordInstallationPing(project.id, "browser", from.origin);
   } catch {
     // never block the request on tracking

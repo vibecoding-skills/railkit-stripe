@@ -1,5 +1,6 @@
 import { modelName } from "./models";
 import { faviconPath } from "@/lib/favicon";
+import { assertPublicUrl, safeFetch } from "@/lib/safeFetch";
 
 export interface WebsiteMetadata {
   websiteUrl: string;
@@ -56,6 +57,9 @@ export async function fetchWebsiteMetadata(
   const fallbackName = titleCaseFromDomain(domain);
   const faviconUrl = faviconPath(domain);
 
+  // Refuse internal / private addresses before doing anything else (SSRF).
+  await assertPublicUrl(websiteUrl);
+
   let name = fallbackName;
   let description = `AI token credits and metered usage billing for ${domain}.`;
   let scrapedLive = false;
@@ -64,9 +68,8 @@ export async function fetchWebsiteMetadata(
   const timeout = setTimeout(() => controller.abort(), 4000);
 
   try {
-    const res = await fetch(websiteUrl, {
+    const res = await safeFetch(websiteUrl, {
       method: "GET",
-      redirect: "follow",
       signal: controller.signal,
       headers: {
         "User-Agent":

@@ -105,8 +105,15 @@ export async function POST(req: Request) {
     const regionConfig = REGION_DEFAULTS[region];
 
     const shortId = crypto.randomBytes(3).toString("hex");
-    const externalUserId =
-      (body.userId || body.email || "").trim() || `user_${shortId}`;
+    const emailGiven = (body.email || "").trim();
+    const externalUserId = (body.userId || "").trim() || emailGiven;
+    if (!externalUserId || (!body.userId?.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailGiven))) {
+      // Credits must belong to someone the website can identify.
+      return corsJson(
+        { error: "Sign in to the website first, or enter your email to buy credits." },
+        { status: 400 }
+      );
+    }
     const email =
       (body.email || "").trim() && (body.email || "").includes("@")
         ? body.email!.trim()
