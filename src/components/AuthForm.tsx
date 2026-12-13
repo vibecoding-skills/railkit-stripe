@@ -41,6 +41,25 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
   }
 
   const isSignup = mode === "signup";
+
+  async function judgeLogin() {
+    setError(null);
+    setBusy(true);
+    try {
+      const res = await fetch("/api/auth/judge", { method: "POST" });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        setError(data.error || "Something went wrong. Try again.");
+        setBusy(false);
+        return;
+      }
+      router.replace("/dashboard");
+      router.refresh();
+    } catch {
+      setError("Couldn't reach Tokentill. Check your connection and try again.");
+      setBusy(false);
+    }
+  }
   return (
     <div>
       <h1 className="text-2xl font-semibold tracking-tight text-zinc-900">
@@ -82,6 +101,19 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
           {busy ? (isSignup ? "Creating account…" : "Signing in…") : isSignup ? "Create account" : "Sign in"}
         </Button>
       </form>
+      {!isSignup && (
+        <div className="mt-4">
+          <div className="my-4 flex items-center gap-3 text-xs text-zinc-400">
+            <span className="h-px flex-1 bg-zinc-200" /> or <span className="h-px flex-1 bg-zinc-200" />
+          </div>
+          <Button type="button" variant="secondary" size="lg" className="w-full" disabled={busy} onClick={judgeLogin}>
+            Judges&apos; login
+          </Button>
+          <p className="mt-2 text-center text-xs text-zinc-500">
+            One click into the shared demo dashboard (Stripe sandbox; deleting is turned off).
+          </p>
+        </div>
+      )}
       <p className="mt-6 text-center text-sm text-zinc-500">
         {isSignup ? "Already have an account? " : "New to Tokentill? "}
         <Link

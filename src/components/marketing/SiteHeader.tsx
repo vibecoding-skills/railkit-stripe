@@ -1,7 +1,6 @@
 import Link from "next/link";
 import { Logo } from "@/components/ui/Logo";
 import { ButtonLink } from "@/components/ui/primitives";
-import { getServerViewer } from "@/lib/serverAuth";
 
 const NAV = [
   { href: "/#how-it-works", label: "How it works" },
@@ -11,7 +10,6 @@ const NAV = [
 ];
 
 export async function SiteHeader() {
-  const viewer = await getServerViewer();
   return (
     <header className="sticky top-0 z-40 border-b border-zinc-200/70 bg-white/85 backdrop-blur">
       <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-6 px-5">
@@ -30,20 +28,12 @@ export async function SiteHeader() {
           </nav>
         </div>
         <div className="flex items-center gap-2">
-          {viewer ? (
-            <ButtonLink href="/dashboard" size="sm">
-              Dashboard
-            </ButtonLink>
-          ) : (
-            <>
-              <ButtonLink href="/login" variant="ghost" size="sm">
-                Sign in
-              </ButtonLink>
-              <ButtonLink href="/signup" size="sm">
-                Get started
-              </ButtonLink>
-            </>
-          )}
+          <ButtonLink href="/login" variant="ghost" size="sm">
+            Sign in
+          </ButtonLink>
+          <ButtonLink href="/signup" size="sm">
+            Get started
+          </ButtonLink>
         </div>
       </div>
     </header>
