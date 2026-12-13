@@ -146,8 +146,8 @@ export default async function HomePage() {
               account.
             </p>
             <div className="mt-8 flex flex-wrap items-center gap-3">
-              <ButtonLink href="/signup" size="lg">
-                Get started <ArrowRight className="h-4 w-4" />
+              <ButtonLink href="/login" size="lg">
+                Log in <ArrowRight className="h-4 w-4" />
               </ButtonLink>
               <ButtonLink href="/docs" variant="secondary" size="lg">
                 Read the docs
@@ -311,8 +311,8 @@ export default async function HomePage() {
             </h2>
             <p className="mt-2 text-zinc-600">Free during beta. Set up a website in a few minutes.</p>
           </div>
-          <ButtonLink href="/signup" size="lg">
-            Get started <ArrowRight className="h-4 w-4" />
+          <ButtonLink href="/login" size="lg">
+            Log in <ArrowRight className="h-4 w-4" />
           </ButtonLink>
         </div>
       </section>
