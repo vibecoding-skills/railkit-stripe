@@ -79,11 +79,21 @@ function StepCard({
 export default async function HomePage() {
   const origin = await getRequestOrigin();
 
-  const snippet = `<script src="${origin}/api/embed.js" data-project="your-site" data-user="USER_ID"></script>`;
+  const snippet = `<script
+  src="${origin}/api/embed.js"
+  data-project="your-site"
+  data-user="USER_ID"
+  async></script>`;
   const meter = `await fetch("${origin}/api/v1/meter", {
-  method: "POST", headers: { "x-api-key": process.env.TOKENTILL_SECRET_KEY },
-  body: JSON.stringify({ userId, modelId, inputTokens, outputTokens }) });`;
-  const mcpCli = `claude mcp add --transport http tokentill ${origin}/api/mcp --header "Authorization: Bearer rk_proj_YOUR_SECRET_KEY"`;
+  method: "POST",
+  headers: { "x-api-key": process.env.TOKENTILL_SECRET_KEY },
+  body: JSON.stringify({
+    userId, modelId, inputTokens, outputTokens,
+  }),
+});`;
+  const mcpCli = `claude mcp add --transport http tokentill \\
+  ${origin}/api/mcp \\
+  --header "Authorization: Bearer rk_proj_YOUR_SECRET_KEY"`;
   const mcpJson = JSON.stringify(
     {
       mcpServers: {
@@ -174,10 +184,9 @@ export default async function HomePage() {
               <p>Paste a restricted Stripe key so payments go to your own Stripe.</p>
             </StepCard>
             <StepCard n={2} title="Add one snippet">
-              <p>Paste this tag so users see their balance and can buy credits:</p>
-              <CodeBlock code={snippet} title="your site's HTML" />
-              <p>Report each AI call from your server:</p>
-              <CodeBlock code={meter} title="your server" />
+              <p>Paste one script tag so users see their balance and can buy credits.</p>
+              <p>Report each AI call from your server with one API call.</p>
+              <p>Both snippets are below, ready to copy.</p>
             </StepCard>
             <StepCard n={3} title="Get paid worldwide">
               <p>Users pay in their own currency: 11 currencies, with regional discounts.</p>
@@ -185,6 +194,22 @@ export default async function HomePage() {
               <p>Usage and revenue show up in your dashboard.</p>
             </StepCard>
           </ol>
+          <div className="mt-8 grid gap-5 lg:grid-cols-2">
+            <div className="min-w-0">
+              <p className="mb-2 text-sm font-medium text-zinc-900">
+                <span className="mr-2 inline-flex h-5 w-5 items-center justify-center rounded-full bg-indigo-600 text-[11px] font-semibold text-white">2</span>
+                In your site&apos;s HTML
+              </p>
+              <CodeBlock code={snippet} title="index.html" />
+            </div>
+            <div className="min-w-0">
+              <p className="mb-2 text-sm font-medium text-zinc-900">
+                <span className="mr-2 inline-flex h-5 w-5 items-center justify-center rounded-full bg-indigo-600 text-[11px] font-semibold text-white">2</span>
+                On your server, after each AI call
+              </p>
+              <CodeBlock code={meter} title="server.ts" />
+            </div>
+          </div>
         </div>
       </section>
 
